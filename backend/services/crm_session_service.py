@@ -12,7 +12,10 @@ Kiến trúc chuẩn cho Server nhiều người dùng (WebApp + Mobile App):
 """
 
 import json
+import logging
+import os
 import queue
+import sys
 import shutil
 import threading
 import time
@@ -23,6 +26,100 @@ from typing import Optional
 from backend.config import CRM_PROFILES_DIR
 
 AMIS_CRM_URL = "https://amisapp.misa.vn/crm/account"
+log = logging.getLogger("lasaai.crm_login")
+_OTP_SELECTORS = [
+    'input[name*="otp" i]',
+    'input[name*="code" i]',
+    'input[placeholder*="OTP" i]',
+    'input[placeholder*="mã xác" i]',
+    'input[autocomplete="one-time-code"]',
+    'input[maxlength="6"]',
+    'input[maxlength="1"]',
+]
+
+
+def _has_display() -> bool:
+    """Máy chủ Linux không có X server thì không mở được cửa sổ trình duyệt."""
+    return sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _set_state(uid: int, step: str, message: str) -> None:
+    _login_states[uid] = {"step": step, "message": message}
+    log.warning("CRM login user_%s: %s – %s", uid, step, message)
+
+
+def _snap(page, uid: int, tag: str) -> str:
+    """Lưu ảnh + mô tả trang ở từng bước đăng nhập (chỉ giữ lượt gần nhất) để biết dừng ở đâu."""
+    try:
+        d = user_crm_profile_dir(uid) / "login_debug"
+        d.mkdir(parents=True, exist_ok=True)
+        info = page.evaluate(
+            """() => ({
+                url: location.href,
+                title: document.title,
+                text: (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 400),
+                inputs: Array.from(document.querySelectorAll('input')).filter(e => e.offsetParent !== null)
+                    .map(e => ({type: e.type, name: e.name, ph: e.placeholder, ml: e.maxLength})),
+                buttons: Array.from(document.querySelectorAll('button')).filter(e => e.offsetParent !== null)
+                    .map(e => (e.innerText || '').trim()).filter(Boolean).slice(0, 12),
+            })"""
+        )
+        page.screenshot(path=str(d / f"{tag}.png"))
+        (d / f"{tag}.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+        log.warning("CRM login user_%s [%s] %s | %s | inputs=%s | buttons=%s", uid, tag, info.get("url"),
+                    info.get("text", "")[:160], info.get("inputs"), info.get("buttons"))
+        return f"{info.get('url')} – {info.get('text', '')[:160]}"
+    except Exception as exc:  # chỉ phục vụ chẩn đoán, không làm hỏng luồng đăng nhập
+        log.warning("CRM login user_%s [%s] không chụp được trang: %s", uid, tag, exc)
+        return ""
+
+
+def _fill_otp(page, code: str) -> bool:
+    """Điền OTP cho cả kiểu một ô và kiểu nhiều ô (mỗi ô một chữ số)."""
+    code = code.strip()
+    boxes = page.locator('input[maxlength="1"]:visible')
+    try:
+        n = boxes.count()
+    except Exception:
+        n = 0
+    if n >= len(code) > 1:
+        boxes.nth(0).click()
+        page.keyboard.type(code, delay=80)
+        return True
+    otp_input = _find_first_visible(page, _OTP_SELECTORS, timeout_ms=5000)
+    if not otp_input:
+        return False
+    otp_input.click()
+    otp_input.fill("")
+    otp_input.press_sequentially(code, delay=60)
+    return True
+
+
+def _wait_crm(page, uid: int, seconds: int, tag: str) -> tuple[bool, str]:
+    """Chờ vào được CRM; nếu MISA đã rời trang đăng nhập nhưng chưa vào /crm thì mở thẳng CRM một lần."""
+    start = time.time()
+    reopened = False
+    while time.time() - start < seconds:
+        url = (page.url or "").lower()
+        if _is_crm_logged_in_url(url):
+            page.wait_for_timeout(2000)
+            if _is_crm_logged_in_url(page.url):
+                return True, ""
+        err_txt = _extract_error_text(page)
+        if err_txt and len(err_txt) > 3:
+            return False, err_txt
+        on_login = any(k in url for k in ("login", "misaid", "id.misa.vn"))
+        if not reopened and "misa.vn" in url and not on_login and time.time() - start > 6:
+            reopened = True
+            _snap(page, uid, f"{tag}_truoc_mo_crm")
+            try:
+                page.goto(AMIS_CRM_URL, wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_timeout(2500)
+            except Exception:
+                pass
+            continue
+        time.sleep(1.0)
+    return False, ""
 _login_threads: dict[int, threading.Thread] = {}
 _login_states: dict[int, dict] = {}
 _otp_queues: dict[int, "queue.Queue[str]"] = {}
@@ -183,15 +280,12 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
     otp_q: "queue.Queue[str]" = queue.Queue()
     _otp_queues[uid] = otp_q
 
-    _login_states[uid] = {
-        "step": "logging_in",
-        "message": "Đang kết nối ngầm tới MISA AMIS CRM...",
-    }
+    _set_state(uid, "logging_in", "Đang kết nối ngầm tới MISA AMIS CRM...")
 
     try:
         from playwright.sync_api import sync_playwright
     except Exception as exc:
-        _login_states[uid] = {"step": "error", "message": f"Máy chủ thiếu Playwright: {exc}"}
+        _set_state(uid, "error", f"Máy chủ thiếu Playwright: {exc}")
         return
 
     logged_in = False
@@ -214,10 +308,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                 final_url = page.url
             else:
                 if _page_has_captcha(page):
-                    _login_states[uid] = {
-                        "step": "error",
-                        "message": "MISA ID đang yêu cầu xác minh CAPTCHA. Vui lòng thử lại sau hoặc dùng MISA AMIS Open API.",
-                    }
+                    _set_state(uid, "error", "MISA ID đang yêu cầu xác minh CAPTCHA. Vui lòng thử lại sau hoặc dùng MISA AMIS Open API.")
                     ctx.close()
                     return
 
@@ -237,10 +328,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                     timeout_ms=10000,
                 )
                 if not user_input:
-                    _login_states[uid] = {
-                        "step": "error",
-                        "message": "Không tìm thấy ô nhập tài khoản trên trang đăng nhập MISA AMIS.",
-                    }
+                    _set_state(uid, "error", "Không tìm thấy ô nhập tài khoản trên trang đăng nhập MISA AMIS.")
                     ctx.close()
                     return
 
@@ -288,11 +376,10 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                     submit_btn.click()
                 else:
                     pass_input.press("Enter")
+                page.wait_for_timeout(1500)
+                _snap(page, uid, "2_sau_khi_bam_dang_nhap")
 
-                _login_states[uid] = {
-                    "step": "logging_in",
-                    "message": "Đang xác thực tài khoản AMIS CRM với MISA ID...",
-                }
+                _set_state(uid, "logging_in", "Đang xác thực tài khoản AMIS CRM với MISA ID...")
 
                 # Chờ phản hồi sau khi bấm Đăng nhập (vào CRM, hoặc hỏi OTP, hoặc báo lỗi)
                 wait_deadline = time.time() + 25
@@ -305,72 +392,50 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                             final_url = page.url
                             break
                     if _page_has_captcha(page):
-                        _login_states[uid] = {
-                            "step": "error",
-                            "message": "MISA ID yêu cầu xác minh CAPTCHA nên phiên tự động đã dừng lại.",
-                        }
+                        _set_state(uid, "error", "MISA ID yêu cầu xác minh CAPTCHA nên phiên tự động đã dừng lại.")
                         ctx.close()
                         return
                     err_txt = _extract_error_text(page)
                     if err_txt and len(err_txt) > 3:
-                        _login_states[uid] = {
-                            "step": "error",
-                            "message": f"MISA ID báo lỗi: {err_txt}",
-                        }
+                        _set_state(uid, "error", f"MISA ID báo lỗi: {err_txt}")
                         ctx.close()
                         return
                     # Kiểm tra có bước nhập mã OTP / xác thực 2 lớp không
-                    otp_input = _find_first_visible(
-                        page,
-                        [
-                            'input[name*="otp" i]',
-                            'input[name*="code" i]',
-                            'input[placeholder*="OTP" i]',
-                            'input[placeholder*="mã xác" i]',
-                            'input[autocomplete="one-time-code"]',
-                            'input[maxlength="6"]',
-                        ],
-                        timeout_ms=500,
-                    )
+                    otp_input = _find_first_visible(page, _OTP_SELECTORS, timeout_ms=500)
                     if otp_input:
                         need_otp = True
                         break
                     time.sleep(1.0)
-
-                # Xử lý bước nhập OTP nếu MISA yêu cầu xác thực 2 lớp
-                if need_otp and not logged_in:
-                    _login_states[uid] = {
-                        "step": "need_otp",
-                        "message": "MISA ID yêu cầu mã xác thực OTP (2 lớp). Hãy nhập mã 6 số vào ô bên dưới.",
-                    }
-                    try:
-                        otp_code = otp_q.get(timeout=180)  # Chờ nhân sự nhập OTP tối đa 3 phút
-                    except queue.Empty:
-                        _login_states[uid] = {
-                            "step": "error",
-                            "message": "Hết thời gian chờ nhập mã OTP (3 phút). Vui lòng bấm kết nối lại.",
-                        }
+                if not need_otp and not logged_in:
+                    # MISA có thể dừng ở trang trung gian ngoài /crm: mở thẳng CRM rồi kiểm tra lại
+                    ok, err_txt = _wait_crm(page, uid, 20, "2b")
+                    if ok:
+                        logged_in = True
+                        final_url = page.url
+                    elif err_txt:
+                        _set_state(uid, "error", f"MISA ID báo lỗi: {err_txt}")
                         ctx.close()
                         return
 
-                    _login_states[uid] = {
-                        "step": "logging_in",
-                        "message": "Đang xác nhận mã OTP với MISA ID...",
-                    }
-                    otp_input = _find_first_visible(
-                        page,
-                        [
-                            'input[name*="otp" i]',
-                            'input[name*="code" i]',
-                            'input[placeholder*="OTP" i]',
-                            'input[placeholder*="mã xác" i]',
-                            'input[autocomplete="one-time-code"]',
-                            'input[maxlength="6"]',
-                        ],
-                        timeout_ms=5000,
-                    )
-                    if otp_input:
-                        otp_input.fill(otp_code.strip())
+                # Xử lý bước nhập OTP nếu MISA yêu cầu xác thực 2 lớp
+                if need_otp and not logged_in:
+                    _set_state(uid, "need_otp", "MISA ID yêu cầu mã xác thực OTP (2 lớp). Hãy nhập mã 6 số vào ô bên dưới.")
+                    try:
+                        otp_code = otp_q.get(timeout=180)  # Chờ nhân sự nhập OTP tối đa 3 phút
+                    except queue.Empty:
+                        _set_state(uid, "error", "Hết thời gian chờ nhập mã OTP (3 phút). Vui lòng bấm kết nối lại.")
+                        ctx.close()
+                        return
+
+                    _set_state(uid, "logging_in", "Đang xác nhận mã OTP với MISA ID...")
+                    _snap(page, uid, "3_trang_otp")
+                    if not _fill_otp(page, otp_code):
+                        where = _snap(page, uid, "3_khong_thay_o_otp")
+                        _set_state(uid, "error", f"Không tìm thấy ô nhập OTP trên trang MISA. Trang hiện tại: {where}")
+                        ctx.close()
+                        return
+                    page.wait_for_timeout(800)
+                    if "login" in (page.url or "").lower() or "misaid" in (page.url or "").lower():
                         confirm_btn = _find_first_visible(
                             page,
                             [
@@ -381,35 +446,35 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                             ],
                             timeout_ms=3000,
                         )
-                        if confirm_btn:
-                            confirm_btn.click()
-                        else:
-                            otp_input.press("Enter")
+                        try:
+                            if confirm_btn:
+                                confirm_btn.click()
+                            else:
+                                page.keyboard.press("Enter")
+                        except Exception:
+                            pass  # ô OTP tự gửi khi đủ số thì nút có thể đã biến mất
 
-                    otp_deadline = time.time() + 25
-                    while time.time() < otp_deadline:
-                        if _is_crm_logged_in_url(page.url):
-                            page.wait_for_timeout(2000)
-                            if _is_crm_logged_in_url(page.url):
-                                logged_in = True
-                                final_url = page.url
-                                break
-                        err_txt = _extract_error_text(page)
-                        if err_txt and len(err_txt) > 3:
-                            _login_states[uid] = {
-                                "step": "error",
-                                "message": f"Mã OTP không hợp lệ: {err_txt}",
-                            }
-                            ctx.close()
-                            return
-                        time.sleep(1.0)
+                    page.wait_for_timeout(1500)
+                    _snap(page, uid, "4_sau_khi_gui_otp")
+                    ok, err_txt = _wait_crm(page, uid, 45, "5")
+                    if ok:
+                        logged_in = True
+                        final_url = page.url
+                    else:
+                        where = _snap(page, uid, "6_ket_qua_otp")
+                        if err_txt:
+                            _set_state(uid, "error", f"MISA báo sau khi nhập OTP: {err_txt}")
+                        else:
+                            _set_state(uid, "error", f"Đã gửi OTP nhưng chưa vào được AMIS CRM. Trang dừng ở: {where}")
+                        ctx.close()
+                        return
 
             try:
                 ctx.close()
             except Exception:
                 pass
     except Exception as exc:
-        _login_states[uid] = {"step": "error", "message": f"Lỗi kết nối AMIS CRM: {exc}"}
+        _set_state(uid, "error", f"Lỗi kết nối AMIS CRM: {exc}")
         return
     finally:
         _otp_queues.pop(uid, None)
@@ -427,16 +492,10 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                 "final_url": final_url,
             },
         )
-        _login_states[uid] = {
-            "step": "connected",
-            "message": f"Đã kết nối & lưu phiên AMIS CRM ({crm_username}) lúc {now_str}!",
-        }
+        _set_state(uid, "connected", f"Đã kết nối & lưu phiên AMIS CRM ({crm_username}) lúc {now_str}!")
     else:
         if _login_states.get(uid, {}).get("step") != "error":
-            _login_states[uid] = {
-                "step": "error",
-                "message": "Chưa vào được giao diện AMIS CRM. Hãy kiểm tra lại tài khoản/mật khẩu MISA và thử lại.",
-            }
+            _set_state(uid, "error", "Chưa vào được giao diện AMIS CRM. Hãy kiểm tra lại tài khoản/mật khẩu MISA và thử lại.")
 
 
 def start_headless_crm_login(user: dict, crm_username: str, crm_password: str) -> dict:
@@ -461,15 +520,12 @@ def _run_manual_login(user: dict, crm_username: str = "") -> None:
     uid = int(user.get("id") or 0)
     profile_dir = user_crm_profile_dir(uid)
     profile_dir.mkdir(parents=True, exist_ok=True)
-    _login_states[uid] = {
-        "step": "logging_in",
-        "message": "Đã mở cửa sổ đăng nhập MISA AMIS trực tiếp. Hãy tự xác minh CAPTCHA, đăng nhập và nhập mã OTP trên cửa sổ đó.",
-    }
+    _set_state(uid, "logging_in", "Đã mở cửa sổ đăng nhập MISA AMIS trực tiếp. Hãy tự xác minh CAPTCHA, đăng nhập và nhập mã OTP trên cửa sổ đó.")
 
     try:
         from playwright.sync_api import sync_playwright
     except Exception as exc:
-        _login_states[uid] = {"step": "error", "message": f"Máy chủ thiếu Playwright: {exc}"}
+        _set_state(uid, "error", f"Máy chủ thiếu Playwright: {exc}")
         return
 
     logged_in = False
@@ -509,10 +565,7 @@ def _run_manual_login(user: dict, crm_username: str = "") -> None:
             except Exception:
                 pass
     except Exception as exc:
-        _login_states[uid] = {
-            "step": "error",
-            "message": f"Không mở được cửa sổ đăng nhập thủ công (hãy đóng cửa sổ Chrome CRM đang mở nếu có): {exc}",
-        }
+        _set_state(uid, "error", f"Không mở được cửa sổ đăng nhập thủ công (hãy đóng cửa sổ Chrome CRM đang mở nếu có): {exc}")
         return
 
     if logged_in:
@@ -529,19 +582,17 @@ def _run_manual_login(user: dict, crm_username: str = "") -> None:
                 "final_url": final_url,
             },
         )
-        _login_states[uid] = {
-            "step": "connected",
-            "message": f"Đã đăng nhập thủ công & lưu phiên AMIS CRM ({acct}) lúc {now_str}!",
-        }
+        _set_state(uid, "connected", f"Đã đăng nhập thủ công & lưu phiên AMIS CRM ({acct}) lúc {now_str}!")
     else:
-        _login_states[uid] = {
-            "step": "error",
-            "message": "Chưa hoàn tất đăng nhập AMIS CRM (cửa sổ đã đóng hoặc hết thời gian chờ 5 phút).",
-        }
+        _set_state(uid, "error", "Chưa hoàn tất đăng nhập AMIS CRM (cửa sổ đã đóng hoặc hết thời gian chờ 5 phút).")
 
 
 def start_manual_crm_login(user: dict, crm_username: str = "") -> dict:
     uid = int(user.get("id") or 0)
+    if not _has_display():
+        _set_state(uid, "error", "Máy chủ không có màn hình nên không mở được cửa sổ đăng nhập thủ công. "
+                   "Hãy dùng \"Xác thực đăng nhập & lưu phiên CRM\" (nhập tài khoản, mật khẩu và mã OTP ngay trên app).")
+        return get_crm_status(user)
     existing = _login_threads.get(uid)
     if existing and existing.is_alive():
         return get_crm_status(user)
@@ -572,10 +623,7 @@ def disconnect_crm(user: dict) -> dict:
     profile_dir = user_crm_profile_dir(uid)
     if profile_dir.exists():
         shutil.rmtree(profile_dir, ignore_errors=True)
-    _login_states[uid] = {
-        "step": "idle",
-        "message": "Đã ngắt kết nối và xóa phiên AMIS CRM cá nhân.",
-    }
+    _set_state(uid, "idle", "Đã ngắt kết nối và xóa phiên AMIS CRM cá nhân.")
     return get_crm_status(user)
 
 
