@@ -1,0 +1,14 @@
+interface:
+  display_name: lap hop dong mua ban lasa
+  short_description: Lập hợp đồng mua bán LASA từ báo giá đã chốt hoặc dữ liệu Sale
+    gửi, đối chiếu AMIS CRM, điền mẫu HĐMB và bàn giao cặp Word và PDF đúng dãy
+    số theo năm.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

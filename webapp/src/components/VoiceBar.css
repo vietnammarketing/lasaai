@@ -1,0 +1,19 @@
+.voice-bar {
+  display:flex; align-items:center; gap:8px; padding:8px; background:white;
+  border:1px solid #e7e7e7; border-radius:99px; box-shadow:0 4px 16px #0000000d;
+}
+.voice-bar button {
+  display:grid; place-items:center; flex:0 0 38px; height:38px; border-radius:50%;
+  padding:0; border:1px solid #dedede; color:#101010; background:white; cursor:pointer;
+}
+.voice-bar button.voice-send { background:#2d65ca; border-color:#2d65ca; color:white; }
+.voice-bar button:hover { filter:brightness(.95); }
+.voice-bar button:disabled { opacity:.5; }
+.voice-bar canvas,.voice-bar span { flex:1 1 0; width:0; min-width:0; margin:0 4px; }
+.voice-bar span { text-align:center; font-size:13px; color:#525a66; }
+.voice-bar canvas { height:36px; }
+.voice-bar canvas[width="300"], .voice-bar canvas:not([width]) {
+  background:radial-gradient(circle, #bbb 1px,transparent 1.2px) 0 center/5px 5px repeat-x;
+  animation:voice-ready .6s linear infinite;
+}
+@keyframes voice-ready { to { background-position:-15px center; } }

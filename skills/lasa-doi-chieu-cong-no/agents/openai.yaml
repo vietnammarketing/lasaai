@@ -1,0 +1,3 @@
+interface:
+  display_name: "Đối chiếu công nợ LASA"
+  short_description: "Lập biên bản công nợ phải thu theo kỳ Sale"

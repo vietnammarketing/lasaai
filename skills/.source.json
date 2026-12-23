@@ -1,0 +1,140 @@
+{
+ "source": "/Users/kien/Documents/code/AI/DATA_AI/00. DATA AI, TRIỂN KHAI AI CHO TOÀN CÔNG TY/01. Dữ liệu đầu vào chung công ty/0. Các kỹ năng AI",
+ "synced_at": "2026-12-23 15:34:12",
+ "signature": [
+  [
+   "1. BP Kinh doanh/bo-skill-cham-soc-fanpage-lasa.zip",
+   15913,
+   1797827698
+  ],
+  [
+   "1. BP Kinh doanh/lap-hdnt-lasa.zip",
+   5484,
+   1797589219
+  ],
+  [
+   "1. BP Kinh doanh/lap-hop-dong-mua-ban-lasa.zip",
+   5871,
+   1797588836
+  ],
+  [
+   "1. BP Kinh doanh/lasa-bao-gia-khach-le.zip",
+   15411,
+   1797845663
+  ],
+  [
+   "1. BP Kinh doanh/lasa-bao-gia-khach-thuong-mai.zip",
+   15494,
+   1797845663
+  ],
+  [
+   "1. BP Kinh doanh/lasa-bao-gia-khach-truc-tiep.zip",
+   15478,
+   1797845663
+  ],
+  [
+   "1. BP Kinh doanh/lasa-doi-chieu-cong-no.zip",
+   8034,
+   1797054580
+  ],
+  [
+   "1. BP Kinh doanh/lasa-kiem-tra-ton-kho-va-hang-nk.zip",
+   4101,
+   1797991543
+  ],
+  [
+   "1. BP Kinh doanh/lasa-len-don-ban-tieu-chuan.zip",
+   3856,
+   1797494210
+  ],
+  [
+   "1. BP Kinh doanh/lasa-len-don-ban-vtp.zip",
+   3579,
+   1797399084
+  ],
+  [
+   "1. BP Kinh doanh/lasa-len-don-vtp-khach-tao.zip",
+   3703,
+   1797485722
+  ],
+  [
+   "1. BP Kinh doanh/lasa-tao-khach-hang-moi-crm.zip",
+   2051,
+   1797501642
+  ],
+  [
+   "2. BP Kế toán/CV_mang_hang_ve_kho.zip",
+   5232,
+   1797563544
+  ],
+  [
+   "2. BP Kế toán/Kiem-soat-dat-hang-3TK.zip",
+   7713,
+   1797415407
+  ],
+  [
+   "2. BP Kế toán/Kiem-soat-dat-hang-Achison.zip",
+   5987,
+   1797416402
+  ],
+  [
+   "2. BP Kế toán/Kiem-soat-dat-hang-COV.zip",
+   6943,
+   1797418166
+  ],
+  [
+   "2. BP Kế toán/Kiem-soat-dat-hang-GARAN.zip",
+   6459,
+   1797415625
+  ],
+  [
+   "2. BP Kế toán/Kiem-soat-dat-hang-Hans.zip",
+   7591,
+   1797417428
+  ],
+  [
+   "2. BP Kế toán/Kiem-soat-dat-hang-Hung Ha.zip",
+   7462,
+   1797418707
+  ],
+  [
+   "2. BP Kế toán/Kiem-soat-dat-hang-Toan Tam.zip",
+   7364,
+   1797468970
+  ],
+  [
+   "2. BP Kế toán/Kiem-soat-dat-hang-khac.zip",
+   7574,
+   1797414340
+  ],
+  [
+   "3. BP MKT/cham-cong-misa.zip",
+   2312,
+   1797473254
+  ]
+ ],
+ "skills": {
+  "lap-hdnt-lasa": "lap-hdnt-lasa.zip",
+  "lap-hop-dong-mua-ban-lasa": "lap-hop-dong-mua-ban-lasa.zip",
+  "lasa-bao-gia-khach-le": "lasa-bao-gia-khach-le.zip",
+  "lasa-bao-gia-khach-thuong-mai": "lasa-bao-gia-khach-thuong-mai.zip",
+  "lasa-bao-gia-khach-truc-tiep": "lasa-bao-gia-khach-truc-tiep.zip",
+  "lasa-doi-chieu-cong-no": "lasa-doi-chieu-cong-no.zip",
+  "lasa-kiem-tra-ton-kho-va-hang-nk": "lasa-kiem-tra-ton-kho-va-hang-nk.zip",
+  "lasa-len-don-ban-tieu-chuan": "lasa-len-don-ban-tieu-chuan.zip",
+  "lasa-len-don-ban-vtp": "lasa-len-don-ban-vtp.zip",
+  "lasa-len-don-vtp-khach-tao": "lasa-len-don-vtp-khach-tao.zip",
+  "lasa-tao-khach-hang-moi-crm": "lasa-tao-khach-hang-moi-crm.zip",
+  "cv-mang-hang-ve-kho": "CV_mang_hang_ve_kho.zip",
+  "kiem-soat-dat-hang-3tk": "Kiem-soat-dat-hang-3TK.zip",
+  "kiem-soat-dat-hang-achison": "Kiem-soat-dat-hang-Achison.zip",
+  "kiem-soat-dat-hang-cov": "Kiem-soat-dat-hang-COV.zip",
+  "kiem-soat-dat-hang-garan": "Kiem-soat-dat-hang-GARAN.zip",
+  "kiem-soat-dat-hang-hans": "Kiem-soat-dat-hang-Hans.zip",
+  "kiem-soat-dat-hang-khac": "Kiem-soat-dat-hang-khac.zip",
+  "cham-cong-misa": "cham-cong-misa.zip",
+  "lasa-cham-soc-fanpage": "bo-skill-cham-soc-fanpage-lasa.zip",
+  "kiem-soat-dat-hang-hung-ha": "Kiem-soat-dat-hang-Hung Ha.zip",
+  "kiem-soat-dat-hang-toan-tam": "Kiem-soat-dat-hang-Toan Tam.zip"
+ }
+}

@@ -1,0 +1,13 @@
+.retail-quote { color:#202832; font-size:15px; line-height:1.65; min-width:0; overflow-wrap:anywhere; }
+.retail-quote h3 { font-size:1.22em; margin:12px 0; }
+.retail-quote p { margin:14px 0; }
+.retail-scroll { overflow-x:auto; }
+.retail-quote table { width:100%; min-width:570px; border-collapse:collapse; font-size:14px; }
+.retail-quote th,.retail-quote td { padding:12px 6px; text-align:right; vertical-align:top; border-bottom:1px solid #dde2e7; background:transparent; }
+.retail-quote td:not(:first-child) { white-space:nowrap; }
+.retail-quote th:first-child,.retail-quote td:first-child { text-align:left; width:40%; padding-left:0; }
+.retail-quote small { display:block; color:#835408; }
+.retail-heading { display:flex; align-items:center; justify-content:space-between; margin-top:18px; }
+.retail-heading button { color:#185aa5; cursor:pointer; border:1px solid #d6e3ef; background:white; border-radius:8px; padding:6px 10px; }
+.retail-quote blockquote { margin:10px 0 18px; border-left:4px solid #ccd6de; padding-left:14px; user-select:text; }
+.retail-quote summary { cursor:pointer; color:#52647c; }

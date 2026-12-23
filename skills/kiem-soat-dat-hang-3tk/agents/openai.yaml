@@ -1,0 +1,5 @@
+interface:
+  display_name: "Kiem-soat-dat-hang-3TK"
+  short_description: "Tra soát và xử lý đơn mua 3TK của LASA"
+  default_prompt: "Dùng $kiem-soat-dat-hang-3tk để tra soát hoặc xử lý các yêu cầu 3TK được giao."
+

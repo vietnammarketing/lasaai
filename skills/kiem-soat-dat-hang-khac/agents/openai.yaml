@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kiem-soat-dat-hang-khac"
+  short_description: "Kiểm soát đơn mua nhà cung cấp khác của LASA"
+  default_prompt: "Dùng $kiem-soat-dat-hang-khac để xử lý nhu cầu mua theo ID AMIS."

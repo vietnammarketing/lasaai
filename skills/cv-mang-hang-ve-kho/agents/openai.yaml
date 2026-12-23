@@ -1,0 +1,4 @@
+interface:
+  display_name: "CV_mang_hang_ve_kho"
+  short_description: "Lập công văn đưa hàng về kho bảo quản"
+  default_prompt: "Lập công văn đưa hàng nhập khẩu về kho bảo quản theo mẫu LASA và PDF đăng ký đã ký."

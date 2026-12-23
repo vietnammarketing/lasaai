@@ -1,0 +1,227 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "need_info",
+        "done",
+        "cancelled",
+        "error"
+      ]
+    },
+    "message": {
+      "type": "string"
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "customer": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "quote_number": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "unit_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "amount": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "availability": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "price_basis": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "estimate",
+              "unknown"
+            ]
+          },
+          "vat_percent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "buy_net": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "buy_gross": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "buy_vat_percent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "unit",
+          "quantity",
+          "unit_price",
+          "amount",
+          "availability",
+          "note",
+          "price_basis",
+          "vat_percent",
+          "buy_net",
+          "buy_gross",
+          "buy_vat_percent"
+        ]
+      }
+    },
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "before_vat": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "vat": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "total": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "before_vat",
+        "vat",
+        "total"
+      ]
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "pending": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "suggested_reply": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "quote_payload_json": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "retail_mode": {
+      "type": "string",
+      "enum": [
+        "quick",
+        "file"
+      ]
+    },
+    "customer_question": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "shipping_gross": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "crm_queries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "status",
+    "message",
+    "questions",
+    "customer",
+    "quote_number",
+    "lines",
+    "totals",
+    "warnings",
+    "pending",
+    "files",
+    "suggested_reply",
+    "quote_payload_json",
+    "retail_mode",
+    "customer_question",
+    "shipping_gross",
+    "crm_queries"
+  ]
+}

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Lên đơn hàng bán mẫu VTP"
+  short_description: "Tạo đơn VTP, vận đơn và cập nhật bảng hàng lẻ"

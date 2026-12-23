@@ -1,0 +1,45 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["quote", "quote_and_send", "chat"]
+    },
+    "search_query": {
+      "type": "string"
+    },
+    "days": {
+      "type": ["integer", "null"]
+    },
+    "data_gb": {
+      "type": ["string", "null"]
+    },
+    "customer": {
+      "type": "string"
+    },
+    "quantity": {
+      "type": "integer"
+    },
+    "zalo_contact": {
+      "type": ["string", "null"]
+    },
+    "zalo_message": {
+      "type": "string"
+    },
+    "ai_note": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "search_query",
+    "days",
+    "data_gb",
+    "customer",
+    "quantity",
+    "zalo_contact",
+    "zalo_message",
+    "ai_note"
+  ]
+}

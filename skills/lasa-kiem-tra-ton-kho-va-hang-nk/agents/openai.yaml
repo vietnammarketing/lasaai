@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kiểm tra tồn kho và hàng NK"
+  short_description: "Tra tồn các kho và đối chiếu lô nhập trên AMIS"
+  default_prompt: "Dùng $lasa-kiem-tra-ton-kho-va-hang-nk để tra hàng có thể giao theo từng size, đối chiếu các lô nhập và ưu tiên kho được chỉ định."

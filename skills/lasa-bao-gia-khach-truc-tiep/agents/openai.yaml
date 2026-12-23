@@ -1,0 +1,4 @@
+interface:
+  display_name: "Báo giá khách sử dụng trực tiếp LASA"
+  short_description: "Tra tồn kho và báo giá cho khách sử dụng trực tiếp"
+  default_prompt: "Dùng $lasa-bao-gia-khach-truc-tiep để trình bảng báo giá sơ bộ cho khách sử dụng trực tiếp LASA."

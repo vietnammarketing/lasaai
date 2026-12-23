@@ -1,0 +1,4 @@
+interface:
+  display_name: "Kiem-soat-dat-hang-Hung Ha"
+  short_description: "Tra soát, lập đơn mua và bàn giao PDF Hưng Hà"
+  default_prompt: "Dùng $kiem-soat-dat-hang-hung-ha để tra soát ID AMIS được cung cấp và báo dữ liệu cần đối chiếu."

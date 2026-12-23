@@ -1,0 +1,37 @@
+# ── Dữ liệu LASA: rất nặng, tải thủ công lên máy chủ (LASA_DATA_ROOT trong .env) ──
+/DATA_AI/
+
+# ── Bí mật: token, mật khẩu ──
+.env
+.env.*
+!.env.example
+webapp/.env
+
+# ── Dữ liệu chạy của app: phiên AMIS/Zalo, cookie, người dùng, lịch sử job, file tạm ──
+# (app tự tạo lại thư mục data/ khi khởi động)
+/data/
+/output/
+
+# ── Bản sao lưu cục bộ và zip skill tải về để đối chiếu (nguồn chuẩn là zip trên ổ Dữ liệu chung) ──
+/skill-backups/
+/*.zip
+# Thư mục tạm khi đồng bộ skill (skills/ vẫn được theo dõi để đối chiếu lại)
+/skills.old/
+/skills-*/
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# ── WebApp (build lại bằng npm) ──
+node_modules/
+webapp/dist/
+
+# ── Hệ điều hành / Office ──
+.DS_Store
+Thumbs.db
+~$*
+._*

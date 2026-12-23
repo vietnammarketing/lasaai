@@ -1,0 +1,4 @@
+interface:
+  display_name: "Báo giá khách thương mại LASA"
+  short_description: "Tra giá thương mại LASA và trình bảng báo sơ bộ"
+  default_prompt: "Dùng $lasa-bao-gia-khach-thuong-mai để tra giá thương mại và trình bảng báo giá sơ bộ từ danh sách hàng tôi gửi."

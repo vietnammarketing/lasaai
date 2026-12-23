@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">LASAAI</string>
+    <string name="title_activity_main">LASAAI</string>
+    <string name="package_name">vn.lasa.lasaai</string>
+    <string name="custom_url_scheme">vn.lasa.lasaai</string>
+</resources>

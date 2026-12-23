@@ -1,0 +1,4 @@
+interface:
+  display_name: "Tạo khách hàng mới trên AMIS CRM"
+  short_description: "Kiểm tra trùng và tạo hồ sơ khách hàng LASA"
+  default_prompt: "Dùng $lasa-tao-khach-hang-moi-crm để kiểm tra và tạo khách hàng theo thông tin tôi cung cấp."

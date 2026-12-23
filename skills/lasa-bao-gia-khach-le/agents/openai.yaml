@@ -1,0 +1,4 @@
+interface:
+  display_name: "Báo giá khách lẻ LASA"
+  short_description: "Tra giá, tồn kho và soạn báo giá nhanh qua Zalo"
+  default_prompt: "Dùng $lasa-bao-gia-khach-le để tra giá và tồn kho rồi soạn câu báo giá ngắn để tôi gửi khách lẻ trên Zalo."
