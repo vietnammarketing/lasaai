@@ -83,6 +83,8 @@ SKILLS_CACHE_DIR = Path((ENV.get("LASA_SKILLS_CACHE") or "").strip() or (ROOT_DI
 
 # Mọi thư mục dữ liệu khác là thư mục con của LASA_DATA_ROOT (mỗi máy gắn ổ khác nhau).
 SHARE_NAME = "00. du lieu chung"  # tên share trên lasaserver; nội dung của nó nằm thẳng trong LASA_DATA_ROOT
+DATA_SHARE_NAME = "DATA"  # share `\\lasaserver\DATA` chứa thư mục `00. DU LIEU CHUNG`
+AI_DIR_NAME = "00. DATA AI, TRIỂN KHAI AI CHO TOÀN CÔNG TY"
 DEFAULT_QUOTES_DIR = "10. DU LIEU CHUNG LASA/09. BÁO GIÁ"
 DEFAULT_COMMERCIAL_DIR = ("00. DATA AI, TRIỂN KHAI AI CHO TOÀN CÔNG TY/02. Dữ liệu chung BP Kinh doanh/"
                           "2026.2112 BAO GIA THUONG MAI LASA")
@@ -121,12 +123,25 @@ def drive_path(win_path: str) -> Path:
     Khớp tên có sẵn không phân biệt NFC/NFD; phần chưa có giữ nguyên tên để tạo khi lưu.
     """
     rest = win_path.strip()
+    unc = rest.startswith("\\\\")
     rest = re.sub(r"^(?:[A-Za-z]:|\\\\[^\\/]+)", "", rest)  # bỏ ổ `Y:` hoặc máy chủ `\\lasaserver`
     parts = [x for x in re.split(r"[\\/]+", rest) if x]
-    root_names = {unicodedata.normalize("NFC", n).casefold() for n in (LASA_DATA_ROOT.name, SHARE_NAME)}
-    if parts and unicodedata.normalize("NFC", parts[0]).casefold() in root_names:
+
+    def _key(s: str) -> str:
+        return unicodedata.normalize("NFC", s).casefold()
+
+    if unc and parts and _key(parts[0]) == _key(DATA_SHARE_NAME):
+        parts = parts[1:]  # `\\lasaserver\DATA\...`: ổ DATA chứa `00. DU LIEU CHUNG`
+    if parts and _key(parts[0]) in {_key(LASA_DATA_ROOT.name), _key(SHARE_NAME)}:
         parts = parts[1:]  # `\\lasaserver\00. du lieu chung\...`, `Z:\00. DU LIEU CHUNG\...`
-    cur = LASA_DATA_ROOT
+    base = LASA_DATA_ROOT
+    if parts and not _find_child(base, parts[0]).exists():
+        # Ổ không thuộc Dữ liệu chung (Y:, D:, E:...): dùng thư mục cùng tên đã có trong
+        # `00. DATA AI…` nếu có, nếu không thì tạo thư mục đó ngay trong Dữ liệu chung.
+        ai = _find_child(base, AI_DIR_NAME)
+        if _find_child(ai, parts[0]).exists():
+            base = ai
+    cur = base
     for part in parts:
         cur = _find_child(cur, part)
     return cur
