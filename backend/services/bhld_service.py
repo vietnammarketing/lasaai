@@ -304,9 +304,9 @@ def _extract_crm_queries(request: str, handover: dict, prod_limit: int = 5) -> t
             cust_queries.append(m.upper())
         for m in re.findall(r"\b\d{10}(?:-\d{3})?\b", text):
             cust_queries.append(m)
-        # Tìm tên sau "khách sử dụng trực tiếp:", "khách hàng:", "khách:"...
+        # Tìm tên sau "khách sử dụng trực tiếp:", "khách hàng:", "khách:"... trên cùng một dòng
         km = re.search(
-            r"(?:khách(?:\s+(?:hàng|sử\s*dụng\s*trực\s*tiếp|trực\s*tiếp|thương\s*mại|lẻ))?)\s*[:\-]\s*([^\n,|;]{2,60})",
+            r"(?:khách(?:[ \t]+(?:hàng|sử[ \t]*dụng[ \t]*trực[ \t]*tiếp|trực[ \t]*tiếp|thương[ \t]*mại|lẻ))?)[ \t]*[:\-][ \t]*([^\n,|;]{2,60})",
             text,
             flags=re.IGNORECASE,
         )
@@ -330,6 +330,12 @@ def _extract_crm_queries(request: str, handover: dict, prod_limit: int = 5) -> t
             if len(cand) >= 2:
                 cust_queries.append(cand)
 
+    # Có mục "Hàng hóa:" theo mẫu prompt thì chỉ tìm mã hàng trong mục đó, để tên khách,
+    # địa chỉ, người nhận (WANT WANT, VIETNAM, CHEN...) không bị tra như sản phẩm.
+    hm = re.search(r"^[ \t]*-?[ \t]*hàng[ \t]*hóa[ \t]*:(.*?)(?=^[ \t]*-[ \t]*[^\n+:]{2,40}:|\Z)",
+                   text, flags=re.IGNORECASE | re.MULTILINE | re.DOTALL)
+    if hm and hm.group(1).strip():
+        text = hm.group(1)
     prod_queries: list[str] = re.findall(r"\b[A-Za-z]+\s+[A-Za-z]\d{2,4}\b", text)
     prod_queries += re.findall(r"(?:mã\s+|\+\s*)(\d{5,8})\b", text, re.I)
     # 1. Mã hàng dạng SJ-BESTRUN-42, 3M-H700-W, JG_DK_018...
@@ -437,8 +443,18 @@ Quy tắc riêng cho bảng dự kiến xuất Excel (không áp dụng cho báo
 Nếu có thể lập file, quote_payload_json là chuỗi JSON theo mẫu sau (thay toàn bộ ví dụ bằng dữ liệu xác minh):
 `{{"is_draft": true, "export_pdf": true, "price_type": "{price_type}", "payment_term": "3.1", "delivery_term": "5.1", "customer": {{"name": "...", "address": "...", "tax_code": "...", "contact": "...", "phone": "...", "email": "..."}}, "sales": {{"name": "...", "phone": "...", "email": "..."}}, "items": [{{"code": "...", "description": "...", "unit": "Đôi", "quantity": 5, "vat_rate": 0.08, "crm_retail_price_inc_vat": null, "approved_sell_price_ex_vat": null, "buy_price_inc_vat": null, "buy_price_ex_vat": null, "price_source": "...", "price_note": "...", "stock_note": "...", "delivery_note": "", "status_text": "...", "image_path": "/đường/dẫn/ảnh.jpg", "image_source": "..."}}]}}`
 Dùng commercial và approved_sell_price_ex_vat khi áp dụng giá riêng. VAT theo tỷ lệ, ví dụ 0.08. Không tự điền giá, thuế, SL, ĐVT.
-customer trùng customer.name, lines trùng items theo thứ tự, name trùng description gồm Size. Đơn giá trước VAT làm tròn theo H, tổng VAT làm tròn theo mẫu. Nêu điều khoản, lịch giao và cảnh báo trong message.
-Khi thay đổi bất kỳ thông tin nào, trình lại toàn bộ bảng mới."""
+customer trùng customer.name, lines trùng items theo thứ tự, name trùng description gồm Size. Đơn giá trước VAT làm tròn theo H, tổng VAT làm tròn theo mẫu. Nêu điều khoản, lịch giao và cảnh báo theo phần trình bày gọn bên dưới.
+Khi thay đổi bất kỳ thông tin nào, trình lại toàn bộ bảng mới.
+{CONCISE if skill_id != RETAIL else ""}"""
+
+
+# Bảng sơ bộ gọn như khi chạy skill trên ChatGPT: bảng là phần chính, mỗi ý chỉ nói một lần.
+CONCISE = """Trình bày gọn, mỗi ý chỉ xuất hiện một lần:
+- message tối đa 2 câu: khách (MST nếu có), loại giá và đơn giá áp dụng (một lần cho cả bảng nếu các dòng cùng giá), tổng gồm VAT và phương án kho. Không nhắc lại điều khoản, câu hỏi hay cảnh báo.
+- availability chỉ ghi SL có thể đặt ở kho được yêu cầu (mặc định HCM và HN), dạng `HCM 194 · HN 0`, thêm `thiếu N` nếu thiếu. Không liệt kê kho khác hay Tất cả kho; nếu kho khác có hàng cho phần thiếu thì nêu trong câu hỏi về phương án.
+- note để trống khi dòng không có gì riêng; chỉ ghi điểm riêng của dòng (chờ giá, chờ xác nhận mã, giao riêng).
+- Mọi điểm cần Kinh doanh xử lý gộp vào MỘT danh sách questions, tối đa 3 gạch đầu dòng, mỗi gạch nêu vấn đề kèm câu hỏi chốt. Ví dụ: thiếu hàng (kèm phương án và tổng nếu chỉ báo phần có sẵn), điều khoản 3.1/5.1 khi lịch giao có thể lệch hạn khách cần, khách chưa có trên CRM (gửi mã KH hoặc xác nhận dùng thông tin đã cung cấp).
+- warnings=[] và pending=[]: không tách thêm mục cảnh báo hay chờ xác nhận. Chỉ ghi một dòng warnings khi giá bán thấp hơn ngưỡng trên giá vốn đã xác nhận. Không nêu việc thiếu giá vốn, không hỏi giá vốn. Chỉ nêu chênh làm tròn khi giá đã báo khách trước đó bị đổi."""
 
 
 def _prepare_quote(result, skill_id=None):
