@@ -77,13 +77,31 @@ export const Composer: React.FC<ComposerProps> = ({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const minH = activeGhost && activeGhost.length > 75 ? 52 : 24;
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), 200)}px`;
+    const ghostLines = activeGhost ? activeGhost.split('\n').length : 0;
+    const minH = ghostLines > 1 ? ghostLines * 22 : activeGhost && activeGhost.length > 75 ? 52 : 24;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), 320)}px`;
   }, [value, activeGhost]);
+
+  // Chọn ô cần điền kế tiếp dạng <...> sau vị trí con trỏ (quay vòng về đầu)
+  const selectNextField = (text: string, from: number) => {
+    const re = /<[^<>\n]+>/g;
+    const all = Array.from(text.matchAll(re));
+    if (!all.length) return false;
+    const next = all.find((m) => (m.index ?? 0) >= from) || all[0];
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(next.index ?? 0, (next.index ?? 0) + next[0].length);
+      }
+    });
+    return true;
+  };
 
   const acceptGhostSuggestion = () => {
     if (!activeGhost) return;
     onChange(activeGhost);
+    if (selectNextField(activeGhost, 0)) return;
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (el) {
@@ -98,6 +116,13 @@ export const Composer: React.FC<ComposerProps> = ({
     if (e.key === 'Tab' && activeGhost && !native.isComposing) {
       e.preventDefault();
       acceptGhostSuggestion();
+      return;
+    }
+    if (e.key === 'Tab' && !e.shiftKey && !native.isComposing && /<[^<>\n]+>/.test(value)) {
+      const el = e.currentTarget;
+      const from = el.selectionStart === el.selectionEnd ? el.selectionStart : el.selectionEnd;
+      e.preventDefault();
+      selectNextField(value, from);
       return;
     }
     if (e.key === 'Enter' && !e.shiftKey && !native.isComposing && native.keyCode !== 229) {
@@ -123,24 +148,6 @@ export const Composer: React.FC<ComposerProps> = ({
     e.preventDefault();
     if (e.dataTransfer?.files?.length) {
       Array.from(e.dataTransfer.files).forEach(onAddFile);
-    }
-  };
-
-  const insertZaloHint = () => {
-    const el = textareaRef.current;
-    cancelDictation();
-    if (!/zalo/i.test(value)) {
-      const next = (value ? `${value.trimEnd()} gửi cho ` : 'Tạo báo giá eSIM ... gửi cho ') + 'qua Zalo';
-      onChange(next);
-      requestAnimationFrame(() => {
-        if (el) {
-          const pos = next.length - 'qua Zalo'.length;
-          el.focus();
-          el.setSelectionRange(pos, pos);
-        }
-      });
-    } else {
-      el?.focus();
     }
   };
 
@@ -253,7 +260,7 @@ export const Composer: React.FC<ComposerProps> = ({
         <textarea
           ref={textareaRef}
           id="prompt-textarea"
-          rows={activeGhost && activeGhost.length > 75 ? 2 : 1}
+          rows={activeGhost ? Math.max(activeGhost.split('\n').length, activeGhost.length > 75 ? 2 : 1) : 1}
           value={value}
           onChange={(e) => { cancelDictation(); onChange(e.target.value); }}
           onKeyDown={handleKeyDown}
@@ -293,18 +300,6 @@ export const Composer: React.FC<ComposerProps> = ({
               </svg>
             </button>
 
-            <button
-              type="button"
-              className="tool-pill-btn"
-              onClick={insertZaloHint}
-              title="Chèn nhanh lệnh gửi qua Zalo"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M22 2L11 13" />
-                <path d="M22 2l-7 20-4-9-9-4 20-7z" />
-              </svg>
-              <span>Kèm gửi Zalo</span>
-            </button>
 
             {activeGhost && (
               <button

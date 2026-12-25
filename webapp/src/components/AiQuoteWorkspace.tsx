@@ -40,6 +40,15 @@ const QUOTE_TYPES = [
   { id: 'lasa-bao-gia-khach-truc-tiep', title: 'Khách trực tiếp · SDTT', icon: '🏢' },
   { id: 'lasa-bao-gia-khach-thuong-mai', title: 'Khách thương mại', icon: '🤝' },
 ];
+// Mẫu prompt chuẩn hiện mờ khi ô nhập trống: Tab để điền, Tab tiếp để nhảy qua từng ô <...>.
+const PROMPT_TEMPLATES: Record<string, string> = {
+  'lasa-bao-gia-khach-truc-tiep': [
+    'Báo giá khách sử dụng trực tiếp',
+    '- Khách hàng: <tên doanh nghiệp hoặc MST>',
+    '- Hàng hóa:',
+    '  + <mã/tên hàng> size <size> × <SL> <ĐVT>',
+  ].join('\n'),
+};
 const FALLBACK_SKILLS: BusinessSkillInfo[] = [
   {
     id: 'lasa-bao-gia-khach-truc-tiep',
@@ -442,7 +451,8 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
 
   // Tạo gợi ý mờ (ghost text) thông minh cho ô chat — bấm Tab để nhận ngay và sửa nếu cần
   const ghostSuggestion = (() => {
-    if (isGenerating || activeMessages.length === 0) return '';
+    if (isGenerating) return '';
+    if (activeMessages.length === 0) return PROMPT_TEMPLATES[selectedSkillId] || '';
     for (let i = activeMessages.length - 1; i >= 0; i -= 1) {
       const m = activeMessages[i];
       if (m.role !== 'bot' || !m.bhld?.result) continue;
