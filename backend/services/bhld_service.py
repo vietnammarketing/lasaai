@@ -448,13 +448,16 @@ Khi thay đổi bất kỳ thông tin nào, trình lại toàn bộ bảng mới
 {CONCISE if skill_id != RETAIL else ""}"""
 
 
-# Bảng sơ bộ gọn như khi chạy skill trên ChatGPT: bảng là phần chính, mỗi ý chỉ nói một lần.
-CONCISE = """Trình bày gọn, mỗi ý chỉ xuất hiện một lần:
-- message tối đa 2 câu: khách (MST nếu có), loại giá và đơn giá áp dụng (một lần cho cả bảng nếu các dòng cùng giá), tổng gồm VAT và phương án kho. Không nhắc lại điều khoản, câu hỏi hay cảnh báo.
-- availability chỉ ghi SL có thể đặt ở kho được yêu cầu (mặc định HCM và HN), dạng `HCM 194 · HN 0`, thêm `thiếu N` nếu thiếu. Không liệt kê kho khác hay Tất cả kho; nếu kho khác có hàng cho phần thiếu thì nêu trong câu hỏi về phương án.
-- note để trống khi dòng không có gì riêng; chỉ ghi điểm riêng của dòng (chờ giá, chờ xác nhận mã, giao riêng).
-- Mọi điểm cần Kinh doanh xử lý gộp vào MỘT danh sách questions, tối đa 3 gạch đầu dòng, mỗi gạch nêu vấn đề kèm câu hỏi chốt. Ví dụ: thiếu hàng (kèm phương án và tổng nếu chỉ báo phần có sẵn), điều khoản 3.1/5.1 khi lịch giao có thể lệch hạn khách cần, khách chưa có trên CRM (gửi mã KH hoặc xác nhận dùng thông tin đã cung cấp).
-- warnings=[] và pending=[]: không tách thêm mục cảnh báo hay chờ xác nhận. Chỉ ghi một dòng warnings khi giá bán thấp hơn ngưỡng trên giá vốn đã xác nhận. Không nêu việc thiếu giá vốn, không hỏi giá vốn. Chỉ nêu chênh làm tròn khi giá đã báo khách trước đó bị đổi."""
+# Câu trả lời do Codex tự viết như khi chạy skill trên ChatGPT; app chỉ hiển thị nguyên văn
+# message. Các trường còn lại vẫn điền đủ để backend kiểm tra, cấp số và xuất file khi duyệt.
+CONCISE = """"message" là nguyên văn câu trả lời của bạn theo mục "Trình bảng báo giá trước khi tạo file" của skill, viết Markdown gọn như khi chạy skill trên ChatGPT, mỗi ý chỉ nói một lần:
+1. Dòng đầu in đậm: `**Báo giá sơ bộ cho <khách> · MST <mst>**` (bỏ MST nếu không có).
+2. Một câu nêu loại giá và đơn giá áp dụng (giá CRM gồm VAT → đơn giá báo chưa VAT theo mẫu), ghi một lần nếu các dòng cùng giá.
+3. Bảng Markdown. Khi các dòng cùng một mặt hàng khác Size, dùng cột `Size | Số lượng | Kho HCM | Kho HN | Thành tiền chưa VAT` và dòng `Tổng` cuối bảng. Khi nhiều mặt hàng khác nhau, dùng cột `Mã / Hàng hóa | SL | ĐVT | Đơn giá chưa VAT | Thành tiền | Kho HCM | Kho HN`. Cột kho là SL có thể đặt ở kho được yêu cầu (mặc định HCM và HN), không thêm kho khác hay Tất cả kho.
+4. Một đoạn: VAT, tổng gồm VAT, phí giao (chưa tính nếu chưa chốt), và tổng nếu chỉ báo phần đang đủ tồn khi có thiếu hàng.
+5. Tối đa 3 gạch đầu dòng cho những điểm Kinh doanh phải quyết, mỗi gạch nêu vấn đề kèm câu hỏi chốt: thiếu hàng (nêu kho khác còn hàng nếu có), điều khoản 3.1/5.1 khi lịch giao có thể lệch hạn khách cần, khách chưa có trên CRM (gửi mã KH hoặc xác nhận dùng thông tin đã cung cấp).
+Không thêm tiêu đề mục, không lặp lại ý, không nêu nguồn nội bộ dài. Không nêu việc thiếu giá vốn, không hỏi giá vốn. Chỉ nêu chênh làm tròn khi giá đã báo khách trước đó bị đổi. Chỉ thêm một câu cảnh báo khi giá bán thấp hơn ngưỡng trên giá vốn đã xác nhận.
+Các trường khác vẫn điền đủ cho backend: lines (code, name, unit, quantity, unit_price, amount, availability dạng `HCM 194 · HN 0`, note ngắn), totals, questions chép đúng các gạch đầu dòng ở bước 5. warnings=[] và pending=[]."""
 
 
 def _prepare_quote(result, skill_id=None):
@@ -478,7 +481,7 @@ def _prepare_quote(result, skill_id=None):
         kind = "nháp" if payload["is_draft"] else "chính thức"
         formats = "Excel và PDF" if payload["export_pdf"] else "Excel"
         action = f"Duyệt và xuất {formats} bản {kind} #{uuid.uuid4().hex[:8]}"
-        result["message"] += f" • {payload['customer']['name']} • Thanh toán {payload.get('payment_term') or '3.1'} • Giao hàng {payload.get('delivery_term') or '5.1'} • {action}"
+        result["message"] += f"\n\n{payload['customer']['name']} • Thanh toán {payload.get('payment_term') or '3.1'} • Giao hàng {payload.get('delivery_term') or '5.1'} • {action}"
         for item, line in zip(payload["items"], result["lines"]):
             rate = item["vat_rate"]
             pct = rate if rate > 1 else rate * 100
@@ -495,6 +498,8 @@ def _message_rule(skill_id: str) -> str:
         return '"message" là toàn bộ kết quả theo mục 4 của skill.'
     if skill_id == DEBT:
         return '"message" là nguyên văn câu trả lời cuối của bạn theo skill, như khi chạy skill trực tiếp trên Codex.'
+    if skill_id.startswith("lasa-bao-gia-") and skill_id != RETAIL:
+        return '"message" viết theo phần trình bày ở quy tắc báo giá bên trên.'
     return '"message" là một câu kết quả rõ ràng.'
 
 

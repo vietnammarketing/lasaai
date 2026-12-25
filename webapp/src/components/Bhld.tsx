@@ -153,6 +153,9 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
   const timers = useJobTimers(job);
   const r = job.result;
   const hasPrice = !!r?.lines?.some((l) => l.unit_price != null || l.amount != null);
+  // Báo giá trực tiếp/thương mại: Codex tự viết cả câu trả lời (bảng, tổng, câu hỏi) như trên
+  // ChatGPT. Khi message đã có bảng thì không dựng thêm bảng, tổng và khung câu hỏi của app.
+  const fullAnswer = !!r && !r.retail && /^lasa-bao-gia-/.test(job.skill_id || '') && hasMarkdownTable(r.message);
 
   return (
     <>
@@ -231,7 +234,7 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
             </p>
           )}
 
-          {r.questions.length > 0 && (
+          {!fullAnswer && r.questions.length > 0 && (
             <div className="bhld-box bhld-questions">
               <strong>Cần anh/chị trả lời (gõ vào ô chat bên dưới):</strong>
               <ol>
@@ -242,7 +245,7 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
             </div>
           )}
 
-          {r.lines.length > 0 && (hasPrice || !hasMarkdownTable(r.message)) && (
+          {!fullAnswer && r.lines.length > 0 && (hasPrice || !hasMarkdownTable(r.message)) && (
             <div className="lasa-table-wrap">
               <table className="lasa-table">
                 <thead>
@@ -279,7 +282,7 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
             </div>
           )}
 
-          {(r.totals.before_vat !== null || r.totals.total !== null) && (
+          {!fullAnswer && (r.totals.before_vat !== null || r.totals.total !== null) && (
             <div className="bhld-totals">
               <div>
                 <span>Trước VAT</span>
@@ -304,7 +307,7 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
             </div>
           )}
 
-          {r.pending.length > 0 && (
+          {!fullAnswer && r.pending.length > 0 && (
             <div className="bhld-box">
               <strong>Đang chờ xác nhận:</strong>
               <ul>

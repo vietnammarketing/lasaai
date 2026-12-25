@@ -145,6 +145,7 @@ export interface BhldJob {
   result: BhldResult | null;
   error: string | null;
   progress: string[];
+  skill_id?: string;
   created_at: number;
   updated_at: number;
   started_at?: number;
