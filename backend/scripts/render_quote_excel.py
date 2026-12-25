@@ -40,6 +40,8 @@ if str(ROOT_DIR) not in sys.path:
 
 from openpyxl import load_workbook  # noqa: E402
 from openpyxl.cell.cell import MergedCell  # noqa: E402
+from openpyxl.cell.rich_text import CellRichText, TextBlock  # noqa: E402
+from openpyxl.cell.text import InlineFont  # noqa: E402
 from backend.config import resolve_lasa_paths  # noqa: E402
 
 PAYMENT_MAP = {
@@ -365,6 +367,16 @@ def _patch_xlsx_drawings(
     shutil.move(str(tmp_out), str(saved_xlsx_path))
 
 
+def _description(cell, text: str):
+    """Như mẫu: dòng 1 (tên hàng) theo font đậm của ô, các dòng sau (màu, Size...) chữ thường."""
+    first, sep, rest = text.partition("\n")
+    if not sep or not rest.strip():
+        return text
+    f = cell.font
+    plain = InlineFont(rFont=f.name, sz=f.sz, b=False, i=f.i, color=f.color)
+    return CellRichText(first, TextBlock(plain, "\n" + rest))
+
+
 def _copy_row_style(ws, src_row: int, dst_row: int, max_col: int = 26) -> None:
     ws.row_dimensions[dst_row].height = ws.row_dimensions[src_row].height or 60
     for c in range(1, max_col + 1):
@@ -510,7 +522,7 @@ def _write_quote(payload, template_path, quote_date, out_dir, qnum):
             vat_rates_seen.add(vat)
 
         ws[f"A{r}"] = idx + 1
-        ws[f"B{r}"] = (it.get("description") or it.get("name") or "").strip()
+        ws[f"B{r}"] = _description(ws[f"B{r}"], (it.get("description") or it.get("name") or "").strip())
         ws[f"F{r}"] = qty
         ws[f"G{r}"] = it["unit"].strip()
         ws[f"H{r}"] = f"=IF(O{r}>100000,ROUND(O{r},-3),IF(O{r}>=10000,ROUND(O{r},-2),ROUND(O{r},-1)))"

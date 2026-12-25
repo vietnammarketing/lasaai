@@ -443,7 +443,8 @@ Quy tắc riêng cho bảng dự kiến xuất Excel (không áp dụng cho báo
 Nếu có thể lập file, quote_payload_json là chuỗi JSON theo mẫu sau (thay toàn bộ ví dụ bằng dữ liệu xác minh):
 `{{"is_draft": true, "export_pdf": true, "price_type": "{price_type}", "payment_term": "3.1", "delivery_term": "5.1", "customer": {{"name": "...", "address": "...", "tax_code": "...", "contact": "...", "phone": "...", "email": "..."}}, "sales": {{"name": "...", "phone": "...", "email": "..."}}, "items": [{{"code": "...", "description": "...", "unit": "Đôi", "quantity": 5, "vat_rate": 0.08, "crm_retail_price_inc_vat": null, "approved_sell_price_ex_vat": null, "buy_price_inc_vat": null, "buy_price_ex_vat": null, "price_source": "...", "price_note": "...", "stock_note": "...", "delivery_note": "", "status_text": "...", "image_path": "/đường/dẫn/ảnh.jpg", "image_source": "..."}}]}}`
 Dùng commercial và approved_sell_price_ex_vat khi áp dụng giá riêng. VAT theo tỷ lệ, ví dụ 0.08. Không tự điền giá, thuế, SL, ĐVT.
-customer trùng customer.name, lines trùng items theo thứ tự, name trùng description gồm Size. Đơn giá trước VAT làm tròn theo H, tổng VAT làm tròn theo mẫu. Nêu điều khoản, lịch giao và cảnh báo theo phần trình bày gọn bên dưới.
+customer trùng customer.name, lines trùng items theo thứ tự, name trùng description gồm Size.
+Theo file mẫu: các Size của cùng mã/mẫu, cùng giá, VAT và điều kiện giao gộp thành MỘT item và MỘT line: description gồm dòng 1 là tên hàng, các dòng sau là màu/đặc điểm và Size theo dạng `Size 40/2;Size 41/2;Size 42/1` (Size/SL), quantity là tổng SL, code dạng `JG_BR_S3_40 / _41 / _42`. Giá, VAT hoặc điều kiện giao khác nhau thì tách dòng. Bảng trong message vẫn có thể ghi từng Size để nêu tồn kho. Đơn giá trước VAT làm tròn theo H, tổng VAT làm tròn theo mẫu. Nêu điều khoản, lịch giao và cảnh báo theo phần trình bày gọn bên dưới.
 Khi thay đổi bất kỳ thông tin nào, trình lại toàn bộ bảng mới.
 {CONCISE if skill_id != RETAIL else ""}"""
 
