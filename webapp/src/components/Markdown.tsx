@@ -47,6 +47,26 @@ function inline(text: string, keyBase = ''): React.ReactNode[] {
   });
 }
 
+/** Khối ``` : đoạn văn để dán đi nơi khác (tin Zalo...), có nút sao chép như ChatGPT. */
+const CopyBlock: React.FC<{ text: string }> = ({ text }) => {
+  const [label, setLabel] = React.useState('Sao chép');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setLabel('Đã sao chép');
+      window.setTimeout(() => setLabel('Sao chép'), 2000);
+    } catch {
+      setLabel('Hãy bôi đen để sao chép');
+    }
+  };
+  return (
+    <div className="md-copy">
+      <button type="button" onClick={copy}>{label}</button>
+      <div>{text}</div>
+    </div>
+  );
+};
+
 const isTableRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
 const isDivider = (l: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
 const cells = (l: string) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
@@ -72,6 +92,15 @@ export const Markdown: React.FC<{ text: string; prefix?: React.ReactNode }> = ({
     const line = lines[i];
     if (!line.trim()) {
       i++;
+      continue;
+    }
+
+    if (/^\s*```/.test(line)) {
+      const body: string[] = [];
+      i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
+      i++;
+      blocks.push(<CopyBlock key={`c${i}`} text={body.join('\n').trim()} />);
       continue;
     }
 
@@ -144,6 +173,7 @@ export const Markdown: React.FC<{ text: string; prefix?: React.ReactNode }> = ({
       lines[i].trim() &&
       !(isTableRow(lines[i]) && i + 1 < lines.length && isDivider(lines[i + 1])) &&
       !/^(#{1,4})\s+/.test(lines[i]) &&
+      !/^\s*```/.test(lines[i]) &&
       !/^\s*([-*•]|\d+[.)])\s+/.test(lines[i])
     ) {
       para.push(lines[i++]);

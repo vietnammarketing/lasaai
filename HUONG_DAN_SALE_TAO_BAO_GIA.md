@@ -12,7 +12,7 @@
    - Nhập **Email / SĐT** và **Mật khẩu MISA AMIS** của chính bạn → bấm **`🔐 Đăng nhập & Lưu phiên CRM`**.
    - Nếu tài khoản bật bảo mật 2 lớp, nhập **mã OTP 6 số** ngay trên màn hình.
    - Khi nút chuyển sang **`🟢 AMIS CRM`** là xong. Các lần sau không cần đăng nhập lại.
-   - *(Lưu ý bảo mật: Hệ thống chạy ngầm hoàn toàn và **không lưu mật khẩu** của bạn.)*
+   - *(Lưu ý bảo mật: Mật khẩu AMIS được **lưu dạng mã hóa** trên máy chủ LASAAI để tự đăng nhập lại khi phiên hết hạn. Bấm ngắt kết nối CRM thì mật khẩu đã lưu bị xóa.)*
 
 ---
 
@@ -22,7 +22,7 @@
 2. **Nhập trực tiếp yêu cầu vào ô chat** *(xem công thức & mẫu câu ở mục 3 bên dưới)* → nhấn **Enter**. *(Người báo giá được tự động lấy theo tài khoản đang đăng nhập và tra SĐT/Email từ danh bạ Kinh doanh.)*
 3. Nếu AI hỏi bổ sung thông tin còn thiếu (Mã KH, Size, Số lượng, Màu...), **nhắn trả lời ngay trong cùng khung chat** — hệ thống sẽ tiếp tục hoàn thiện báo giá.
 4. Kiểm tra bảng sơ bộ, điều khoản, số lượng, tồn kho và VAT. Nếu cần sửa, gửi thay đổi để nhận bảng mới.
-5. Chỉ khi đồng ý, nhấn Tab để điền lệnh **Duyệt và xuất** có mã của bảng hiện tại, rồi gửi. Nếu muốn bản chính thức, yêu cầu trình bản chính thức trước khi duyệt.
+5. Khi đồng ý với bảng, gõ **Xuất Excel** hoặc **Xuất PDF** (hoặc nhấn Tab nếu ô chat đang gợi ý sẵn). Mỗi lần xuất là một số báo giá mới. Cần bản chính thức thì ghi rõ, ví dụ "xuất PDF bản chính thức".
 6. Excel chứa giá vốn và thông tin nội bộ. Chỉ gửi khách PDF đã kiểm tra và được phép phát hành.
 
 ---

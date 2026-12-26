@@ -1,50 +1,73 @@
 import asyncio
+import json
+import tempfile
 import unittest
+from datetime import date
+from pathlib import Path
 from unittest.mock import patch
+
+from backend import config
+from backend.scripts import render_quote_excel as renderer
 from backend.services import bhld_service as service
-from backend.services.retail_quote import quick_result, RETAIL
+
+
+def answer(**kw):
+    return dict(dict(status="done", message="Bảng\n\n```\nDạ, tổng 2.308.000 đ đã gồm VAT.\n```", questions=[], customer=None, lines=[],
+                     totals=dict(before_vat=None, vat=None, total=None), warnings=["giá mua"], pending=[], suggested_reply=None,
+                     quote_payload_json=None), **kw)
+
+
+def payload(name=""):
+    return dict(price_type="retail", customer=dict(name=name), sales=dict(name="TEST"),
+                items=[dict(code="WK_166_44", description="Worket ZB-166N\nSize 44", unit="Đôi", quantity=1, vat_rate=.08,
+                            crm_retail_price_inc_vat=2308000, price_source="CRM")])
 
 
 class RetailTests(unittest.TestCase):
-    def test_gross(self):
-        result = dict(status="need_info", customer="Nguyễn Văn Anh", lines=[
-            dict(name="Bộ xe đẩy WypAll L30", code="80585 + 74263", quantity=3, unit="Bộ",
-                 price_basis="estimate", buy_gross=3139560, buy_vat_percent=8, vat_percent=8),
-            dict(name="Worket ZB-166N", code="ZB-166N", quantity=2, unit="Đôi",
-                 price_basis="confirmed", unit_price=2137000, vat_percent=8)],
-            customer_question="Anh cho em xin size từng đôi và nơi nhận ạ.", questions=[],pending=[])
-        lookup = dict(ok=True, products=[dict(rows=[["WK_166_47","Giày Worket ZB-166N size 47","WORKET","Đôi","2.308.000","8%"]])])
-        quick_result(result,lookup)
-        self.assertEqual(result["retail"]["projected"],15164922)
-        self.assertEqual(result["retail"]["confirmed"],4616000)
-        self.assertEqual(result["lines"][0]["amount"],10548922)
-        self.assertIsNone(result["totals"]["total"])
-        zalo=result["retail"]["zalo"]
-        self.assertIn("4.616.000",zalo)
-        self.assertIn("Nguyễn Văn Anh",zalo)
-        self.assertNotIn("10.548.922",zalo)
-        self.assertNotIn("15.164.922",zalo)
+    """Khách lẻ: Codex làm hết như các báo giá khác, app không tính tiền hay viết tin Zalo."""
 
-    def test_no_price(self):
-        result=dict(status="done", lines=[dict(name="Test",code="A",quantity=2,unit="Bộ",price_basis="unknown")])
-        quick_result(result)
-        self.assertIsNone(result["retail"]["projected"])
-        self.assertEqual(result["status"],"need_info")
+    def run_job(self, text, result):
+        job = dict(result=None, status="done", turns=[], thread_id="t", crm_connected=True, skill_id=service.RETAIL)
+        with patch.object(service, "_save_jobs"), patch.object(service, "_refresh_crm_status"), \
+                patch.object(service, "_run_crm_prelookup") as pre, \
+                patch.object(service, "_run_codex_profile_locked", return_value=dict(result)) as codex, \
+                patch.object(renderer, "render_quote", return_value=dict(ok=True, files=["t.xlsx"], quote_number="12001")) as export:
+            asyncio.run(service._run_job(job, None, reply_text=text))
+        pre.assert_not_called()
+        self.assertEqual(codex.call_args.args[1], text)
+        return job, export
 
-    def test_image_lookup(self):
-        job=dict(skill_id=RETAIL,thread_id="test",crm_connected=True,owner_id=1,crm_profile_dir="test",progress=[])
-        with patch.object(service,"_locked_batch_lookup",return_value=dict(ok=True)) as lookup, patch.object(service,"_run_codex_blocking",return_value={}):
-            asyncio.run(service._quote_lookup(job,dict(crm_queries=["80585","74263"])))
-            lookup.assert_called_once_with(1,"test",[],["80585","74263"])
+    def test_verbatim(self):
+        job, export = self.run_job("2 đôi size 44", answer(suggested_reply="Giao tại <địa chỉ>"))
+        export.assert_not_called()
+        self.assertEqual(job["result"]["message"], answer()["message"])
+        self.assertNotIn("retail", job["result"])
+        self.assertEqual(job["result"]["suggested_reply"], "Giao tại <địa chỉ>")
 
-    def test_trade_bundle(self):
-        trade = "lasa-bao-gia-khach-thuong-mai"
-        job = dict(skill_id=trade,thread_id="test",crm_connected=True,owner_id=1,crm_profile_dir="test",progress=[],
-                   crm_lookup=dict(products=[dict(query="WypAll L30")], customers=["original"],inventory=["original"]))
-        with patch.object(service,"_locked_batch_lookup",return_value=dict(ok=True,inventory=[dict(query="extra")])) as lookup, patch.object(service,"_run_codex_blocking",return_value={}) as resume:
-            asyncio.run(service._quote_lookup(job,dict(lines=[dict(code="80585 + 74263")],crm_queries=["80585"])))
-            lookup.assert_called_once_with(1,"test",[],["80585","74263"])
-            self.assertEqual(job["crm_lookup"]["inventory"],["original",dict(query="extra")])
-            self.assertEqual(job["crm_lookup"]["customers"],["original"])
-            self.assertIn('"price_type": "commercial"',resume.call_args.args[1])
-            self.assertNotIn("retail_mode",resume.call_args.args[1])
+    def test_export_without_name(self):
+        job, export = self.run_job("xuất excel", answer(suggested_reply="__EXPORT__", quote_payload_json=json.dumps(payload())))
+        export.assert_called_once()
+        self.assertEqual(job["result"]["quote_number"], "12001")
+        with self.assertRaisesRegex(ValueError, "Thiếu tên khách"):  # nhóm khách khác vẫn bắt buộc có tên
+            service._export_payload(json.dumps(payload()), service.DEFAULT_SKILL_ID)
+
+    def test_excel_without_name(self):
+        template = config.resolve_lasa_paths()["template_file"]
+        with tempfile.TemporaryDirectory() as d, \
+                patch.object(renderer, "resolve_lasa_paths", return_value=dict(template_file=template, quotes_month_dir=Path(d))):
+            out = renderer.render_quote(dict(service._export_payload(json.dumps(payload()), service.RETAIL), approved=True, export_pdf=False))
+            self.assertTrue(out["ok"], out)
+            self.assertIn("LASA.KHACH LE", Path(out["files"][0]).name)
+            sheet = renderer.load_workbook(out["files"][0]).active
+            self.assertFalse(sheet["B8"].value)
+            self.assertEqual(sheet["Z17" if sheet["A17"].value == 1 else "Z16"].value, 2308000)
+
+    def test_rules(self):
+        dev = service._developer_instructions(dict(skill_id=service.RETAIL, request="x", handover={}, crm_connected=True, crm_profile_dir="/p"))
+        for part in ("giá đã gồm VAT, giữ đúng giá CRM", "tin nhắn Zalo", "crm_lookup.py", '"price_type": "retail"'):
+            self.assertIn(part, dev)
+        self.assertLess(len(dev.encode()), 120_000)
+
+
+if __name__ == "__main__":
+    unittest.main()

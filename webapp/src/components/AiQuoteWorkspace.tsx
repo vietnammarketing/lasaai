@@ -52,6 +52,12 @@ const PROMPT_TEMPLATES: Record<string, string> = {
     '- Hàng hóa:',
     '  + <mã/tên hàng> size <size> × <SL> <ĐVT>',
   ].join('\n'),
+  'lasa-bao-gia-khach-le': [
+    'Báo giá khách lẻ',
+    '- Khách hàng: <tên khách>',
+    '- Hàng hóa:',
+    '  + <mã/tên hàng> size <size> × <SL> <ĐVT>',
+  ].join('\n'),
   'lasa-bao-gia-khach-thuong-mai': [
     'Báo giá khách thương mại',
     '- Khách hàng: <tên doanh nghiệp hoặc MST>',
@@ -236,9 +242,7 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
             const result = updated.result;
             const label = result?.quote_number
               ? `Đã lưu báo giá ${result.quote_number}`
-              : result?.suggested_reply?.startsWith('Duyệt và xuất ')
-                ? 'Đã có bảng sơ bộ, chờ duyệt'
-                : `Đã xử lý · ${currentSkill.title}`;
+              : `Đã xử lý · ${currentSkill.title}`;
             onLogActivity(label, currentSkill.icon);
             onToast(label);
           }
@@ -530,12 +534,9 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
       const m = activeMessages[i];
       if (m.role !== 'bot' || !m.bhld?.result) continue;
       const res = m.bhld.result;
-      // Báo giá trực tiếp/thương mại: Codex tự gợi ý câu tiếp theo, kể cả khi đang hỏi hoặc đã xuất file
-      if (/^lasa-bao-gia-khach-(truc-tiep|thuong-mai)$/.test(selectedSkillId)) return res.suggested_reply?.trim() || '';
+      // Báo giá: Codex tự gợi ý câu tiếp theo, kể cả khi đang hỏi hoặc đã xuất file
+      if (selectedSkillId.startsWith('lasa-bao-gia-')) return res.suggested_reply?.trim() || '';
       if (res.status !== 'done' || res.pending?.length || res.questions?.length || res.files?.length) return '';
-      if (selectedSkillId.startsWith('lasa-bao-gia-')) {
-        return res.suggested_reply?.startsWith('Duyệt và xuất ') ? res.suggested_reply : '';
-      }
       return res.suggested_reply?.trim() || '';
 
     }

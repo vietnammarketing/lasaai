@@ -54,27 +54,7 @@ class QuoteTests(unittest.TestCase):
             del data["items"][0][key]
             with self.assertRaises(ValueError):
                 validate(data)
-        for change in (dict(questions=["Size?"]),dict(pending=["VAT"]),dict(status="need_info"),
-                       dict(totals=dict(total=1,before_vat=50000,vat=4000))):
-            result = dict(preview(), **change)
-            self.assertIsNone(service._prepare_quote(result))
-            self.assertIsNone(result["suggested_reply"])
         self.assertFalse(renderer.render_quote(sample())["ok"])
-
-    def test_approval(self):
-        result = preview()
-        payload = service._prepare_quote(result)
-        action = result["suggested_reply"]
-        job = dict(result=result, _quote_payload=payload, status="done", turns=[], thread_id="test", skill_id=service.RETAIL)
-        with self.assertRaises(ValueError):
-            asyncio.run(service.reply_job(job,action+" sửa giá"))
-        with patch.object(service,"_save_jobs"), patch.object(renderer,"render_quote",return_value=dict(ok=True,files=["test.pdf"],quote_number="01001")) as export:
-            asyncio.run(service._run_job(job,None,reply_text=action))
-            export.assert_called_once()
-            self.assertEqual(export.call_args.args[0],dict(payload,approved=True))
-            self.assertEqual(job["result"]["quote_number"],"01001")
-            with self.assertRaises(ValueError):
-                asyncio.run(service.reply_job(job,action))
 
     def test_commercial_export_price(self):
         """Khách thương mại: chặn xuất bằng giá bán lẻ, nhận giá thương mại đã duyệt trước VAT."""
@@ -94,12 +74,11 @@ class QuoteTests(unittest.TestCase):
             job = dict(result=dict(preview(), message="Bảng sơ bộ"), status="done", turns=[], thread_id="t",
                        crm_connected=True, skill_id="lasa-bao-gia-khach-truc-tiep", _quote_payload=old)
             with patch.object(service, "_save_jobs"), patch.object(service, "_refresh_crm_status"), \
-                    patch.object(service, "_run_crm_prelookup") as pre, patch.object(service, "_quote_lookup") as extra, \
+                    patch.object(service, "_run_crm_prelookup") as pre, \
                     patch.object(service, "_run_codex_profile_locked", side_effect=[dict(x) for x in answers]) as codex, \
                     patch.object(renderer, "render_quote", return_value=dict(ok=True, files=["t.xlsx"], quote_number="01001")) as export:
                 asyncio.run(service._run_job(job, None, reply_text=text))
                 pre.assert_not_called()
-                extra.assert_not_called()
                 self.assertEqual(codex.call_count, len(answers))
             return job, export
         empty = dict(preview(), message="", suggested_reply="__EXPORT__", quote_payload_json=None)

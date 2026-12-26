@@ -1434,6 +1434,9 @@ body {
 .md-body ol.md-list { list-style: decimal; }
 .md-body .md-list li { margin: 2px 0; }
 .md-body a { color: #2563eb; text-decoration: underline; }
+.md-copy { margin: 8px 0; padding: 10px 12px; border: 1px solid #dbe4ee; border-left: 4px solid #93b4e0; border-radius: 8px; background: #f8fafc; }
+.md-copy > div { white-space: pre-wrap; line-height: 1.55; user-select: text; }
+.md-copy > button { float: right; margin: -2px 0 4px 10px; padding: 3px 10px; border: 1px solid #d6e3ef; border-radius: 7px; background: #fff; color: #185aa5; font-size: 12px; cursor: pointer; }
 .md-filelink { color: #475569; border-bottom: 1px dotted #94a3b8; cursor: help; }
 .md-table th.num, .md-table td.num { text-align: right; white-space: nowrap; }
 .md-table tr.md-total td { background: #f8fafc; font-weight: 600; }

@@ -153,9 +153,9 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
   const timers = useJobTimers(job);
   const r = job.result;
   const hasPrice = !!r?.lines?.some((l) => l.unit_price != null || l.amount != null);
-  // Báo giá trực tiếp/thương mại: hiển thị nguyên văn câu trả lời của Codex như trên ChatGPT,
+  // Báo giá: hiển thị nguyên văn câu trả lời của Codex như trên ChatGPT,
   // app không dựng thêm bảng, tổng, khung câu hỏi hay biểu tượng trạng thái.
-  const fullAnswer = !!r && !r.retail && /^lasa-bao-gia-khach-(truc-tiep|thuong-mai)$/.test(job.skill_id || '');
+  const fullAnswer = !!r && !r.retail && (job.skill_id || '').startsWith('lasa-bao-gia-');
 
   return (
     <>
@@ -221,6 +221,7 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
 
       {!active && job.error && <p className="err-text">❌ {job.error}</p>}
 
+      {/* Phiên khách lẻ cũ, trước khi Codex tự viết câu trả lời */}
       {!active && r?.retail && <RetailQuote result={r} />}
       {!active && r && !r.retail && (
         <>

@@ -8,16 +8,14 @@ def number(value):
     return Decimal(str(value))
 
 
-def validate(payload, preview=None):
+def validate(payload):
     if not isinstance(payload, dict) or not payload.get("items"):
         raise ValueError("Thiếu bảng hàng")
     if payload.get("price_type") not in ("retail", "commercial"):
         raise ValueError("Cần xác nhận loại giá")
-    for key in ("customer", "sales"):
+    for key in ("sales",) if payload.get("allow_no_name") else ("customer", "sales"):
         if not (payload.get(key) or {}).get("name", "").strip():
             raise ValueError("Thiếu tên khách hoặc người báo giá")
-    if preview and (preview.get("customer") != payload["customer"]["name"] or len(preview["lines"]) != len(payload["items"])):
-        raise ValueError("Khách hoặc số dòng khác bảng trình duyệt")
     for record in [payload, payload["sales"], payload["customer"], *payload["items"]]:
         if any(isinstance(v, str) and v.lstrip().startswith("=") for v in record.values()):
             raise ValueError("Không nhập công thức vào dữ liệu báo giá")
@@ -48,13 +46,7 @@ def validate(payload, preview=None):
         amount = rounded * qty
         subtotal += amount
         tax += amount * vat
-        if preview:
-            line = preview["lines"][i]
-            if (line["code"], line["name"], line["unit"], number(line["quantity"]), number(line["unit_price"]), number(line["amount"])) != (item["code"], item["description"], item["unit"], qty, rounded, amount):
-                raise ValueError(f"Dòng {i+1} khác bảng sơ bộ hoặc sai làm tròn")
     tax = tax.quantize(Decimal(1), rounding=ROUND_HALF_UP)
-    if preview and any(number(preview["totals"][k]) != v for k,v in zip(("before_vat","vat","total"),(subtotal,tax,subtotal+tax))):
-        raise ValueError("Tổng hoặc VAT khác công thức mẫu")
     return subtotal + tax
 
 

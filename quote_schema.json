@@ -142,12 +142,6 @@
         "string",
         "null"
       ]
-    },
-    "crm_queries": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
     }
   },
   "required": [
@@ -162,7 +156,6 @@
     "pending",
     "files",
     "suggested_reply",
-    "quote_payload_json",
-    "crm_queries"
+    "quote_payload_json"
   ]
 }

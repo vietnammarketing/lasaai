@@ -424,7 +424,7 @@ def _write_quote(payload, template_path, quote_date, out_dir, qnum):
     # Tên file chuẩn LASA (tiếng Việt không dấu)
     customer = payload.get("customer") or {}
     cust_name = (customer.get("name") or payload.get("customer_name") or "").strip()
-    cust_slug = _strip_accents_upper(cust_name)
+    cust_slug = _strip_accents_upper(cust_name or "KHACH LE")
     is_draft = bool(payload.get("is_draft", True))
     suffix = " NHAP" if is_draft else ""
     base_name = f"{quote_date.strftime('%d.%m.%Y')}-BAO GIA SO {qnum}- LASA.{cust_slug}{suffix}"
