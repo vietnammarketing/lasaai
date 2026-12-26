@@ -36,6 +36,19 @@ function toSession(srv: BhldHistorySession, local?: ChatSession): ChatSession {
   };
 }
 
+/** Phiên cũ chưa ghi skill đều là báo giá khách trực tiếp (skill mặc định của máy chủ). */
+export const DEFAULT_SKILL_ID = 'lasa-bao-gia-khach-truc-tiep';
+
+/** Giữ các phiên mới nhất của TỪNG skill, để skill dùng nhiều không đẩy mất phiên của skill khác. */
+export function keepPerSkill(sessions: ChatSession[], limit = 50): ChatSession[] {
+  const count: Record<string, number> = {};
+  return sessions.filter((s) => {
+    const key = s.skillId || DEFAULT_SKILL_ID;
+    count[key] = (count[key] || 0) + 1;
+    return count[key] <= limit;
+  });
+}
+
 /** Gộp lịch sử máy chủ vào danh sách đang có. busyId: phiên máy này đang gửi/chờ, để luồng chờ tự cập nhật. */
 export function mergeHistory(prev: ChatSession[], h: BhldHistory, busyId: string | null): ChatSession[] {
   const hidden = new Set(h.hidden);

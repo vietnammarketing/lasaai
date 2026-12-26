@@ -41,8 +41,9 @@ from backend.scripts.crm_lookup import batch_lookup_crm
 CRM_LOOKUP_SCRIPT = ROOT_DIR / "backend" / "scripts" / "crm_lookup.py"
 
 ACTIVE_STATUSES = {"queued", "running"}
+# Lịch sử tách theo từng tài khoản và từng skill, không đẩy mất của nhau
 HISTORY_SHOWN = 50
-MAX_JOBS_PER_OWNER = 200  # lịch sử giữ riêng từng tài khoản, người này không đẩy mất của người kia
+MAX_JOBS_KEPT = 200
 MAX_PROGRESS = 40
 CANCEL_WORDS = {"huy", "hủy", "dung", "dừng", "stop", "cancel"}
 EXPORT_SIGNALS = {"__EXPORT__": False, "__EXPORT_PDF__": True}  # Codex báo: chỉ duyệt/xuất bảng hiện tại
@@ -84,8 +85,8 @@ def _save_jobs() -> None:
     with _save_lock:
         kept: dict = {}
         for j in sorted(_jobs.values(), key=lambda j: j["created_at"], reverse=True):
-            mine = kept.setdefault(j.get("owner_id"), [])
-            if len(mine) < MAX_JOBS_PER_OWNER or j.get("status") in ACTIVE_STATUSES:
+            mine = kept.setdefault((j.get("owner_id"), j.get("skill_id") or DEFAULT_SKILL_ID), [])
+            if len(mine) < MAX_JOBS_KEPT or j.get("status") in ACTIVE_STATUSES:
                 mine.append(j)
         jobs = sorted((j for mine in kept.values() for j in mine), key=lambda j: j["created_at"])
         tmp = BHLD_JOBS_FILE.with_suffix(".tmp")
@@ -170,7 +171,7 @@ def _history_item(job: dict) -> dict:
                     "error": t.get("error"), "progress": [], "created_at": job["created_at"], "updated_at": t.get("at"),
                     "finished_at": t.get("at"), "active_seconds": round(ran, 1), "active_completed_seconds": round(ran, 1)}
         items.append({"text": inputs[i].get("text"), "files": inputs[i].get("files") or [], "job": snap})
-    return {"job_id": job["id"], "skill_id": job.get("skill_id"), "created_at": job["created_at"],
+    return {"job_id": job["id"], "skill_id": job.get("skill_id") or DEFAULT_SKILL_ID, "created_at": job["created_at"],
             "updated_at": job.get("updated_at") or job["created_at"], "items": items}
 
 
@@ -178,7 +179,11 @@ def chat_history(user: dict, since: float = 0) -> dict:
     """Lịch sử chat của chính tài khoản này, dùng chung cho mọi máy. since: chỉ lấy phiên đổi sau mốc đó."""
     mine = sorted((j for j in _jobs.values() if j.get("owner_id") == user.get("id")),
                   key=lambda j: j["created_at"], reverse=True)
-    shown = [j for j in mine if not j.get("hidden")][:HISTORY_SHOWN]
+    by_skill: dict = {}
+    for j in mine:
+        if not j.get("hidden"):
+            by_skill.setdefault(j.get("skill_id") or DEFAULT_SKILL_ID, []).append(j)
+    shown = [j for jobs in by_skill.values() for j in jobs[:HISTORY_SHOWN]]
     return {
         "sessions": [_history_item(j) for j in shown
                      if float(j.get("updated_at") or j["created_at"]) > since or j.get("status") in ACTIVE_STATUSES],
@@ -202,6 +207,7 @@ def codex_available() -> bool:
 from backend.services.skill_source import sync_skills
 DEFAULT_SKILL_ID = "lasa-bao-gia-khach-truc-tiep"
 
+COMMERCIAL = "lasa-bao-gia-khach-thuong-mai"
 BUSINESS_SKILL_META: list[dict] = [
     {
         "id": "lasa-bao-gia-khach-truc-tiep",
@@ -529,11 +535,15 @@ Khi thay đổi bất kỳ thông tin nào, trình lại toàn bộ bảng mới
 
 
 def _codex_quote_rules(skill_id, paths):
-    price_type = "commercial" if skill_id == "lasa-bao-gia-khach-thuong-mai" else "retail"
+    price_type = "commercial" if skill_id == COMMERCIAL else "retail"
+    price_rule = ("Mọi dòng điền approved_sell_price_ex_vat = giá thương mại đã duyệt, trước VAT, chưa làm tròn (nguồn ghi gồm VAT thì chia 1 + VAT), "
+                  "crm_retail_price_inc_vat để null, giá mua đã xác minh điền ở buy_price_*." if skill_id == COMMERCIAL
+                  else "Giá riêng: price_type commercial + approved_sell_price_ex_vat.")
     return f"""
 - Tệp/thư mục thật trong dữ liệu chung: mẫu báo giá `{paths['template_file']}`, hướng dẫn điền mẫu `{paths['guide_file']}`, bảng giá thương mại `{paths['commercial_dir']}`, quy định giá bán lẻ `{paths['retail_rule_file']}`, tổng hợp báo giá NCC `{paths['ncc_dir']}`, báo giá gốc NCC `{paths['ncc_raw_dir']}`, ảnh LASA `{paths['images_dir']}`, ảnh Safety Jogger `{paths['jogger_images_dir']}`, danh bạ Kinh doanh `{paths['contacts_file']}`, thư mục báo giá tháng `{paths['quotes_month_dir']}`.
 {EXPORT_RULE}
-- quote_payload_json là chuỗi JSON để app đổ vào mẫu (thay ví dụ bằng dữ liệu đã xác minh): `{{"is_draft": true, "export_pdf": true, "price_type": "{price_type}", "payment_term": "3.1", "delivery_term": "5.1", "customer": {{"name": "...", "address": "...", "tax_code": "...", "contact": "...", "phone": "...", "email": "..."}}, "sales": {{"name": "...", "phone": "...", "email": "..."}}, "items": [{{"code": "...", "description": "...", "unit": "Đôi", "quantity": 5, "vat_rate": 0.08, "crm_retail_price_inc_vat": null, "approved_sell_price_ex_vat": null, "buy_price_inc_vat": null, "buy_price_ex_vat": null, "price_source": "...", "price_note": "...", "stock_note": "...", "delivery_note": "", "status_text": "...", "image_path": "/đường/dẫn/ảnh.jpg", "image_source": "..."}}]}}`. Giá riêng: price_type commercial + approved_sell_price_ex_vat. VAT dạng tỷ lệ (0.08). Các Size cùng mã, cùng giá, VAT và điều kiện giao gộp một item như file mẫu: description dòng 1 tên hàng, dòng sau `Size 40/2;Size 41/2` (Size/SL), quantity tổng, code dạng `JG_BR_S3_40 / _41`. is_draft=false chỉ khi người dùng yêu cầu bản chính thức.
+- quote_payload_json là chuỗi JSON để app đổ vào mẫu (thay ví dụ bằng dữ liệu đã xác minh): `{{"is_draft": true, "export_pdf": true, "price_type": "{price_type}", "payment_term": "3.1", "delivery_term": "5.1", "customer": {{"name": "...", "address": "...", "tax_code": "...", "contact": "...", "phone": "...", "email": "..."}}, "sales": {{"name": "...", "phone": "...", "email": "..."}}, "items": [{{"code": "...", "description": "...", "unit": "Đôi", "quantity": 5, "vat_rate": 0.08, "crm_retail_price_inc_vat": null, "approved_sell_price_ex_vat": null, "buy_price_inc_vat": null, "buy_price_ex_vat": null, "price_source": "...", "price_note": "...", "stock_note": "...", "delivery_note": "", "status_text": "...", "image_path": "/đường/dẫn/ảnh.jpg", "image_source": "..."}}]}}`. {price_rule} VAT dạng tỷ lệ (0.08). Các Size cùng mã, cùng giá, VAT và điều kiện giao gộp một item như file mẫu: description dòng 1 tên hàng, dòng sau `Size 40/2;Size 41/2` (Size/SL), quantity tổng, code dạng `JG_BR_S3_40 / _41`. is_draft=false chỉ khi người dùng yêu cầu bản chính thức.
+- Đơn giá trong bảng sơ bộ là giá đã làm tròn theo mẫu, đúng số sẽ in ra file (trên 100.000 đ tròn nghìn, từ 10.000 đến 100.000 đ tròn trăm, dưới 10.000 đ tròn chục); thành tiền, VAT và tổng tính từ giá đã làm tròn đó.
 - Các trường lines/totals/customer điền khớp payload khi có; questions/warnings/pending điền nếu có, files=[] và quote_number=null."""
 
 
@@ -1225,13 +1235,15 @@ def _refresh_crm_status(job: dict) -> None:
             job["crm_profile_dir"] = live["profile_dir"]
 
 
-def _export_payload(raw) -> dict:
+def _export_payload(raw, skill_id: Optional[str] = None) -> dict:
     """Đọc và kiểm tra dữ liệu xuất file Codex gửi; sai hoặc thiếu thì báo ValueError."""
     from backend.scripts.quote_validation import validate
     if not raw:
         raise ValueError("Thiếu quote_payload_json")
     try:
         payload = json.loads(raw)
+        if skill_id == COMMERCIAL and payload.get("price_type") != "commercial":
+            raise ValueError("Khách thương mại phải dùng giá thương mại đã duyệt (price_type commercial), không dùng giá bán lẻ")
         validate(payload)
     except (TypeError, KeyError, AttributeError, ArithmeticError) as exc:
         raise ValueError(f"quote_payload_json sai cấu trúc: {exc}") from exc
@@ -1254,7 +1266,7 @@ async def _codex_quote_result(job: dict, result: dict) -> None:
         if signal not in EXPORT_SIGNALS or status != "done":
             break
         try:
-            payload = _export_payload(raw)
+            payload = _export_payload(raw, job.get("skill_id"))
         except ValueError as exc:
             if attempt or job.get("_cancel"):
                 job["result"] = result

@@ -76,6 +76,18 @@ class QuoteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 asyncio.run(service.reply_job(job,action))
 
+    def test_commercial_export_price(self):
+        """Khách thương mại: chặn xuất bằng giá bán lẻ, nhận giá thương mại đã duyệt trước VAT."""
+        retail = json.dumps(sample())
+        self.assertEqual(service._export_payload(retail)["price_type"], "retail")
+        with self.assertRaisesRegex(ValueError, "giá thương mại đã duyệt"):
+            service._export_payload(retail, service.COMMERCIAL)
+        data = dict(sample(), price_type="commercial")
+        with self.assertRaisesRegex(ValueError, "Thiếu giá thương mại"):
+            service._export_payload(json.dumps(data), service.COMMERCIAL)
+        data["items"][0].update(approved_sell_price_ex_vat=337000, crm_retail_price_inc_vat=None)
+        self.assertEqual(service._export_payload(json.dumps(data), service.COMMERCIAL)["price_type"], "commercial")
+
     def test_codex_export(self):
         """Báo giá trực tiếp: Codex làm hết, message giữ nguyên, app chỉ xuất khi Codex báo."""
         def run(text, *answers, old=None):

@@ -23,7 +23,7 @@ import { EMPTY_HANDOVER } from './Bhld';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
 
-import { mergeHistory } from '../services/chatHistory';
+import { DEFAULT_SKILL_ID, keepPerSkill, mergeHistory } from '../services/chatHistory';
 
 const STORAGE_KEY = 'lasaai_webapp_sessions_v1';
 
@@ -48,6 +48,12 @@ const QUOTE_TYPES = [
 const PROMPT_TEMPLATES: Record<string, string> = {
   'lasa-bao-gia-khach-truc-tiep': [
     'Báo giá khách sử dụng trực tiếp',
+    '- Khách hàng: <tên doanh nghiệp hoặc MST>',
+    '- Hàng hóa:',
+    '  + <mã/tên hàng> size <size> × <SL> <ĐVT>',
+  ].join('\n'),
+  'lasa-bao-gia-khach-thuong-mai': [
+    'Báo giá khách thương mại',
     '- Khách hàng: <tên doanh nghiệp hoặc MST>',
     '- Hàng hóa:',
     '  + <mã/tên hàng> size <size> × <SL> <ĐVT>',
@@ -115,7 +121,9 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
         localStorage.setItem(storageKey, legacy);
         localStorage.removeItem(STORAGE_KEY);
       }
-      return JSON.parse(own || legacy || '[]');
+      return (JSON.parse(own || legacy || '[]') as ChatSession[]).map((s) =>
+        s.module === 'bhld' && !s.skillId ? { ...s, skillId: DEFAULT_SKILL_ID } : s,
+      );
     } catch {
       return [];
     }
@@ -142,7 +150,7 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(sessions.slice(0, 50)));
+      localStorage.setItem(storageKey, JSON.stringify(keepPerSkill(sessions)));
     } catch {
       // Trình duyệt hết chỗ: không sao, lịch sử vẫn có trên máy chủ
     }
@@ -423,7 +431,10 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
     }
   };
 
-  const bhldSessions = sessions.filter((s) => s.module === 'bhld');
+  // Lịch sử của riêng skill đang mở
+  const bhldSessions = sessions.filter(
+    (s) => s.module === 'bhld' && (s.skillId || DEFAULT_SKILL_ID) === selectedSkillId,
+  );
 
   // Sub-tab 1: Lịch sử phiên
   if (subTab === 1) {
@@ -434,7 +445,7 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
             <button type="button" className="ghost !py-1.5 text-xs" onClick={() => setSubTab(0)}>
               ← Quay lại chat
             </button>
-            <h2 className="font-bold">🗂️ Lịch sử phiên ({bhldSessions.length})</h2>
+            <h2 className="font-bold">🗂️ Lịch sử · {currentSkill.title} ({bhldSessions.length})</h2>
           </div>
           <button type="button" className="btn !py-1.5 text-xs" onClick={() => handleNewSession(0)}>
             + Phiên mới
@@ -454,13 +465,13 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
               {bhldSessions.length === 0 ? (
                 <tr>
                   <td className="td text-center text-slate-500" colSpan={4}>
-                    Chưa có phiên báo giá nào được lưu
+                    Chưa có phiên nào của {currentSkill.title}
                   </td>
                 </tr>
               ) : (
                 bhldSessions.map((s) => (
                   <tr key={s.id} className="hover:bg-slate-50">
-                    <td className="td font-semibold">{s.title}<div className="text-xs font-normal">{skills.find(skill => skill.id === s.skillId)?.title}</div></td>
+                    <td className="td font-semibold">{s.title}</td>
                     <td className="td">{new Date(s.createdAt).toLocaleString('vi-VN')}</td>
                     <td className="td">{s.messages.length} lượt</td>
                     <td className="td text-right">

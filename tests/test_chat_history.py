@@ -63,14 +63,21 @@ class ChatHistoryTests(unittest.TestCase):
         it = S.chat_history({"id": 1})["sessions"][0]["items"]
         self.assertEqual([(i["text"], i["job"]["result"]["message"]) for i in it], [("câu đầu", "kq")])
 
-    def test_keep_per_owner(self):
-        for i in range(S.MAX_JOBS_PER_OWNER + 5):
-            S._jobs[f"a{i}"] = dict(id=f"a{i}", owner_id=1, created_at=10 + i, status="done")
-        S._jobs["b"] = dict(id="b", owner_id=2, created_at=1, status="done")
+    def test_separate_by_skill(self):
+        """Skill dùng nhiều không đẩy mất lịch sử của skill khác hay người khác."""
+        n = S.MAX_JOBS_KEPT + 5
+        for i in range(n):
+            S._jobs[f"a{i}"] = dict(id=f"a{i}", owner_id=1, skill_id=None if i % 2 else S.DEFAULT_SKILL_ID,
+                                    request="x", created_at=10 + i, status="done")
+        S._jobs["debt"] = dict(id="debt", owner_id=1, skill_id=S.DEBT, request="x", created_at=1, status="done")
+        S._jobs["b"] = dict(id="b", owner_id=2, request="x", created_at=1, status="done")
+        got = [(s["job_id"], s["skill_id"]) for s in S.chat_history({"id": 1})["sessions"]]
+        self.assertIn(("debt", S.DEBT), got)
+        self.assertEqual(sum(k == S.DEFAULT_SKILL_ID for _, k in got), S.HISTORY_SHOWN)
         S._save_jobs()
         ids = [j["id"] for j in json.loads(self.file.read_text())]
-        self.assertIn("b", ids)
-        self.assertEqual(len(ids), S.MAX_JOBS_PER_OWNER + 1)
+        self.assertTrue({"b", "debt"} <= set(ids))
+        self.assertEqual(len(ids), S.MAX_JOBS_KEPT + 2)
         self.assertNotIn("a0", ids)
 
 
