@@ -185,6 +185,9 @@ export const CrmConnectModal: React.FC<CrmConnectModalProps> = ({
               Phiên AMIS CRM riêng của bạn đã được lưu an toàn trên máy chủ. Khi bạn tạo báo giá
               hoặc tra dữ liệu trên LASA - AI CENTER, hệ thống sẽ chạy ngầm hoàn toàn theo đúng quyền
               CRM của tài khoản <b>{crmStatus.crm_account}</b>.
+              {crmStatus.auto_relogin
+                ? ' MISA hết phiên thì app tự đăng nhập lại, giữ kết nối cho đến khi bạn bấm Ngắt kết nối.'
+                : ' Kết nối lại một lần bằng mật khẩu để app tự giữ phiên lâu dài.'}
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -266,8 +269,8 @@ export const CrmConnectModal: React.FC<CrmConnectModalProps> = ({
 
             <p className="text-[11px] text-slate-500">
               🔒 Đăng nhập chạy ngầm 100% trên máy chủ (không mở cửa sổ, dùng được trên cả điện
-              thoại). Mật khẩu chỉ dùng 1 lần để xác thực với MISA ID và{' '}
-              <b>không bao giờ lưu vào cơ sở dữ liệu</b>.
+              thoại). Mật khẩu được <b>mã hóa</b> lưu trên máy chủ để app tự đăng nhập lại khi MISA
+              hết phiên (khoảng 12 giờ), không cần nhập lại. Bấm Ngắt kết nối sẽ xóa luôn mật khẩu.
             </p>
 
             {localErr && <div className="login-error">⚠️ {localErr}</div>}

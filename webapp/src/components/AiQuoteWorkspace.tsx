@@ -457,6 +457,8 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
       const m = activeMessages[i];
       if (m.role !== 'bot' || !m.bhld?.result) continue;
       const res = m.bhld.result;
+      // Báo giá trực tiếp/thương mại: Codex tự gợi ý câu tiếp theo, kể cả khi đang hỏi hoặc đã xuất file
+      if (/^lasa-bao-gia-khach-(truc-tiep|thuong-mai)$/.test(selectedSkillId)) return res.suggested_reply?.trim() || '';
       if (res.status !== 'done' || res.pending?.length || res.questions?.length || res.files?.length) return '';
       if (selectedSkillId.startsWith('lasa-bao-gia-')) {
         return res.suggested_reply?.startsWith('Duyệt và xuất ') ? res.suggested_reply : '';

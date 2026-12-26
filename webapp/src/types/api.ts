@@ -166,6 +166,7 @@ export interface CrmSessionStatus {
   crm_account: string;
   connected: boolean;
   login_in_progress: boolean;
+  auto_relogin?: boolean;
   step: 'idle' | 'logging_in' | 'need_otp' | 'connected' | 'error' | string;
   last_login_at: string;
   profile_dir: string;

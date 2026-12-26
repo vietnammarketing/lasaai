@@ -65,7 +65,7 @@ class QuoteTests(unittest.TestCase):
         result = preview()
         payload = service._prepare_quote(result)
         action = result["suggested_reply"]
-        job = dict(result=result, _quote_payload=payload, status="done", turns=[], thread_id="test")
+        job = dict(result=result, _quote_payload=payload, status="done", turns=[], thread_id="test", skill_id=service.RETAIL)
         with self.assertRaises(ValueError):
             asyncio.run(service.reply_job(job,action+" sửa giá"))
         with patch.object(service,"_save_jobs"), patch.object(renderer,"render_quote",return_value=dict(ok=True,files=["test.pdf"],quote_number="01001")) as export:
@@ -75,6 +75,72 @@ class QuoteTests(unittest.TestCase):
             self.assertEqual(job["result"]["quote_number"],"01001")
             with self.assertRaises(ValueError):
                 asyncio.run(service.reply_job(job,action))
+
+    def test_codex_export(self):
+        """Báo giá trực tiếp: Codex làm hết, message giữ nguyên, app chỉ xuất khi Codex báo."""
+        def run(text, *answers, old=None):
+            job = dict(result=dict(preview(), message="Bảng sơ bộ"), status="done", turns=[], thread_id="t",
+                       crm_connected=True, skill_id="lasa-bao-gia-khach-truc-tiep", _quote_payload=old)
+            with patch.object(service, "_save_jobs"), patch.object(service, "_refresh_crm_status"), \
+                    patch.object(service, "_run_crm_prelookup") as pre, patch.object(service, "_quote_lookup") as extra, \
+                    patch.object(service, "_run_codex_profile_locked", side_effect=[dict(x) for x in answers]) as codex, \
+                    patch.object(renderer, "render_quote", return_value=dict(ok=True, files=["t.xlsx"], quote_number="01001")) as export:
+                asyncio.run(service._run_job(job, None, reply_text=text))
+                pre.assert_not_called()
+                extra.assert_not_called()
+                self.assertEqual(codex.call_count, len(answers))
+            return job, export
+        empty = dict(preview(), message="", suggested_reply="__EXPORT__", quote_payload_json=None)
+        # Trả lời thường: giữ nguyên message, không xuất
+        job, export = run("5 đôi", dict(preview(), message="Câu trả lời của Codex", suggested_reply=None))
+        export.assert_not_called()
+        self.assertEqual(job["result"]["message"], "Câu trả lời của Codex")
+        # Có tín hiệu và dữ liệu: xuất, giữ câu trả lời của Codex + số báo giá
+        job, export = run("xuất excel", dict(preview(), message="Đã xuất.\n\nTổng 54.000 đ", suggested_reply="__EXPORT__"))
+        export.assert_called_once()
+        self.assertFalse(export.call_args.args[0]["export_pdf"])
+        self.assertTrue(job["result"]["message"].startswith("Đã xuất.\n\nTổng 54.000 đ\n\n"))
+        self.assertEqual(job["result"]["files"], ["t.xlsx"])
+        # Gợi ý câu tiếp theo do Codex viết: giữ nguyên, tách khỏi tín hiệu xuất
+        job, export = run("5 đôi", dict(preview(), status="need_info", suggested_reply="Giao tại <địa chỉ>"))
+        self.assertEqual(job["result"]["suggested_reply"], "Giao tại <địa chỉ>")
+        job, export = run("xuất excel", dict(preview(), suggested_reply="__EXPORT__ Soạn tin nhắn gửi khách"))
+        export.assert_called_once()
+        self.assertEqual(job["result"]["suggested_reply"], "Soạn tin nhắn gửi khách")
+        # Thiếu dữ liệu: hỏi Codex gửi lại một lần rồi xuất
+        job, export = run("xuất pdf", empty, dict(preview(), suggested_reply="__EXPORT_PDF__"))
+        export.assert_called_once()
+        self.assertTrue(export.call_args.args[0]["export_pdf"])
+        # Vẫn thiếu: báo lỗi rõ, không im lặng và không xuất dữ liệu cũ
+        job, export = run("xuất excel", empty, empty, old=sample())
+        export.assert_not_called()
+        self.assertEqual(job["status"], "error")
+        self.assertIn("Chưa xuất được file", job["error"])
+        # Codex còn hỏi: không xuất
+        job, export = run("xuất luôn", dict(preview(), status="need_info", message="Cần VAT?", suggested_reply="__EXPORT__"))
+        export.assert_not_called()
+        self.assertEqual(job["result"]["message"], "Cần VAT?")
+
+    def test_sale_text_verbatim(self):
+        """Lời sale tới Codex nguyên văn; skill và môi trường đi riêng qua developer_instructions."""
+        text = "Báo giá\n- Khách hàng: Công ty a chi son\n  + hs 623 \"size 40\" 😀"
+        job = dict(id="x", skill_id="lasa-bao-gia-khach-truc-tiep", request=text, handover={}, attachments=[], turns=[],
+                   status="queued", crm_connected=False, crm_profile_dir="/p")
+        for reply, want in ((None, text), ("xuất excel", "xuất excel")):
+            with patch.object(service, "_save_jobs"), patch.object(service, "_refresh_crm_status"), \
+                    patch.object(service, "_run_codex_profile_locked", return_value=dict(preview(), suggested_reply=None)) as codex:
+                asyncio.run(service._run_job(job, None, reply_text=reply))
+            self.assertEqual(codex.call_args.args[1], want)
+        cmd = service._build_cmd(job, Path("o"))
+        dev = next(a for a in cmd if a.startswith("developer_instructions="))
+        import tomllib
+        dev = tomllib.loads(dev)["developer_instructions"]
+        self.assertNotIn("a chi son", dev)
+        self.assertNotIn("chưa bàn giao", dev)
+        for part in ("quote_payload_json", "crm_lookup.py", "# Báo giá khách sử dụng trực tiếp LASA"):
+            self.assertIn(part, dev)
+        self.assertLess(len(dev.encode()), 120_000)  # giới hạn một tham số lệnh trên Linux
+        self.assertFalse(any("developer_instructions" in a for a in service._build_cmd(dict(job, thread_id="t"), Path("o"))))
 
     def test_skills(self):
         with patch.object(service, "resolve_lasa_paths", return_value=config.resolve_lasa_paths()):

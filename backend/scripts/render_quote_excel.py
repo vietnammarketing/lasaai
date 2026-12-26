@@ -670,6 +670,10 @@ def _publish(payload, cancelled):
     paths = resolve_lasa_paths(day)
     folder = Path(paths["quotes_month_dir"])
     template = Path(paths["template_file"])
+    # Thiếu thư mục thì tạo trong dữ liệu chung. Phải đọc được mẫu (ổ mạng đang nối) để không cấp số
+    # trên thư mục rỗng; đã có kho báo giá mà thiếu thư mục năm thì để người phụ trách tạo đúng tên.
+    if template.is_file() and not folder.is_dir() and (folder.parent.is_dir() or not folder.parent.parent.exists()):
+        folder.mkdir(parents=True, exist_ok=True)
     if not folder.is_dir() or not template.is_file():
         raise ValueError(f"Kiểm tra thư mục {folder} và mẫu {template}")
     lock = folder / ".lasa-quote.lock"

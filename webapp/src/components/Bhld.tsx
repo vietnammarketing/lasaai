@@ -153,9 +153,9 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
   const timers = useJobTimers(job);
   const r = job.result;
   const hasPrice = !!r?.lines?.some((l) => l.unit_price != null || l.amount != null);
-  // Báo giá trực tiếp/thương mại: Codex tự viết cả câu trả lời (bảng, tổng, câu hỏi) như trên
-  // ChatGPT. Khi message đã có bảng thì không dựng thêm bảng, tổng và khung câu hỏi của app.
-  const fullAnswer = !!r && !r.retail && /^lasa-bao-gia-/.test(job.skill_id || '') && hasMarkdownTable(r.message);
+  // Báo giá trực tiếp/thương mại: hiển thị nguyên văn câu trả lời của Codex như trên ChatGPT,
+  // app không dựng thêm bảng, tổng, khung câu hỏi hay biểu tượng trạng thái.
+  const fullAnswer = !!r && !r.retail && /^lasa-bao-gia-khach-(truc-tiep|thuong-mai)$/.test(job.skill_id || '');
 
   return (
     <>
@@ -226,7 +226,7 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
         <>
           <Markdown
             text={r.message}
-            prefix={r.status === 'need_info' ? '❓ ' : r.status === 'done' ? '✅ ' : ''}
+            prefix={fullAnswer ? '' : r.status === 'need_info' ? '❓ ' : r.status === 'done' ? '✅ ' : ''}
           />
           {r.quote_number && (
             <p>
@@ -299,7 +299,17 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
             </div>
           )}
 
-          {r.warnings.length > 0 && (
+          {fullAnswer && (r.warnings.length > 0 || r.pending.length > 0) && (
+            <details className="bhld-internal-notes" style={{ fontSize: 13, color: '#64748b', marginTop: 6 }}>
+              <summary style={{ cursor: 'pointer' }}>Ghi chú nội bộ ({r.warnings.length + r.pending.length})</summary>
+              <ul style={{ margin: '6px 0 0 18px' }}>
+                {[...r.warnings, ...r.pending].map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {!fullAnswer && r.warnings.length > 0 && (
             <div className="bhld-box bhld-warn">
               {r.warnings.map((w, i) => (
                 <div key={i}>⚠️ {w}</div>

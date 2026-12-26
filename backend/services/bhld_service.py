@@ -44,6 +44,15 @@ ACTIVE_STATUSES = {"queued", "running"}
 MAX_JOBS_KEPT = 200
 MAX_PROGRESS = 40
 CANCEL_WORDS = {"huy", "hủy", "dung", "dừng", "stop", "cancel"}
+EXPORT_SIGNALS = {"__EXPORT__": False, "__EXPORT_PDF__": True}  # Codex báo: chỉ duyệt/xuất bảng hiện tại
+EXPORT_RULE = """
+Xuất file: app LASAAI thay bạn làm bước tạo file của skill (cấp số, đổ mẫu Excel, xuất PDF, lưu, kiểm tra). Bạn không tự ghi file, không chạy script xuất.
+- Khi tới bước tạo file theo skill (người dùng yêu cầu hoặc xác nhận xuất) và đã đủ dữ liệu: điền quote_payload_json đầy đủ và đặt suggested_reply="__EXPORT_PDF__" nếu cần cả PDF, hoặc "__EXPORT__" nếu chỉ cần Excel. "message" vẫn là câu trả lời của bạn; app sẽ ghi thêm số báo giá và file đã lưu.
+- Tìm ảnh sản phẩm vẫn là việc của bạn, làm trước khi gửi lệnh xuất, cho từng dòng hàng theo skill: thư mục ảnh LASA, rồi thư mục ảnh của hãng trong dữ liệu chung (tìm theo tên mẫu), rồi ảnh trong PDF/Excel gốc của NCC hoặc hãng. Mở xem để chắc đúng mã, màu. Ghi đường dẫn đầy đủ vào image_path và nguồn vào image_source. App chỉ nhận tệp .jpg/.png: định dạng khác hoặc ảnh trong PDF thì trích, đổi sang .jpg/.png và lưu ở thư mục làm việc tạm. Thật sự không có ảnh đúng thì để image_path trống, vẫn xuất, và nói rõ trong message một câu: mã nào thiếu ảnh, đã tìm ở đâu (thư mục không tồn tại thì nêu tên thư mục).
+- Câu yêu cầu xuất file (vd "xuất excel luôn") đồng thời là duyệt bảng sau khi áp dụng các thay đổi trong cùng câu, như ChatGPT: xuất luôn nếu không còn thiếu dữ liệu bắt buộc, không hỏi duyệt lại.
+- Mỗi lần xuất đều phải điền quote_payload_json đầy đủ theo bảng mới nhất, vì app không giữ dữ liệu của lượt trước. Nếu người dùng chỉ duyệt/xuất đúng bảng đã trình (không thay đổi gì): dùng lại dữ liệu đã tra, không tra lại, không trình lại bảng, message chỉ một câu ngắn.
+- Gợi ý chat tiếp: ở mọi câu trả lời, suggested_reply chứa một câu ngắn viết theo lời của sale, là bước hợp lý nhất sale sẽ gõ tiếp (app hiện mờ trong ô chat, sale bấm Tab để dùng). Đang hỏi thì gợi ý câu trả lời mẫu, chỗ sale phải điền để trong <...>, ví dụ "Số lượng <SL> đôi, giao tại <địa chỉ>". Đã đủ dữ liệu và chưa có file thì gợi ý xuất file, ví dụ "Xuất Excel". Không tự điền số liệu sale chưa cung cấp.
+- Khi xuất file, đặt tín hiệu ở đầu rồi tới câu gợi ý cho bước sau, ví dụ "__EXPORT__ Soạn tin nhắn gửi khách kèm báo giá". Không gợi ý xuất lại cùng báo giá vì mỗi lần xuất là một số mới. Không để lộ tín hiệu trong message."""
 
 _jobs: dict[str, dict] = {}
 _procs: dict[str, subprocess.Popen] = {}
@@ -382,11 +391,11 @@ def _crm_data_block(crm_data: Optional[dict]) -> str:
     slim = {
         "checked_at": crm_data.get("checked_at"),
         "customers": [
-            {"query": c.get("query"), "rows": (c.get("rows") or [])[:8]}
+            {"query": c.get("query"), "rows": (c.get("rows") or [])[:8], **({"error": c["error"]} if c.get("error") else {})}
             for c in (crm_data.get("customers") or [])
         ],
         "products": [
-            {"query": p.get("query"), "rows": (p.get("rows") or [])[:60]}
+            {"query": p.get("query"), "rows": (p.get("rows") or [])[:60], **({"error": p["error"]} if p.get("error") else {})}
             for p in (crm_data.get("products") or [])
         ],
         "inventory": [
@@ -413,9 +422,16 @@ def _is_quote(job):
     return (job.get("skill_id") or DEFAULT_SKILL_ID).startswith("lasa-bao-gia-")
 
 
+def _codex_only(job):
+    """Báo giá trực tiếp/thương mại: Codex làm toàn bộ như trên ChatGPT, app chỉ xuất file."""
+    return _is_quote(job) and job.get("skill_id") != RETAIL
+
+
 def _skill_rules(skill_id, paths):
     if not skill_id.startswith("lasa-bao-gia-"):
         return "Chỉ thực hiện nghiệp vụ của kỹ năng đã chọn. Trả các trường không áp dụng dưới dạng null hoặc danh sách rỗng theo schema."
+    if skill_id != RETAIL:
+        return _codex_quote_rules(skill_id, paths)
     trade = skill_id == "lasa-bao-gia-khach-thuong-mai"
     price_type = "commercial" if trade else "retail"
     commercial = paths["commercial_dir"]
@@ -447,6 +463,15 @@ customer trùng customer.name, lines trùng items theo thứ tự, name trùng d
 Theo file mẫu: các Size của cùng mã/mẫu, cùng giá, VAT và điều kiện giao gộp thành MỘT item và MỘT line: description gồm dòng 1 là tên hàng, các dòng sau là màu/đặc điểm và Size theo dạng `Size 40/2;Size 41/2;Size 42/1` (Size/SL), quantity là tổng SL, code dạng `JG_BR_S3_40 / _41 / _42`. Giá, VAT hoặc điều kiện giao khác nhau thì tách dòng. Bảng trong message vẫn có thể ghi từng Size để nêu tồn kho. Đơn giá trước VAT làm tròn theo H, tổng VAT làm tròn theo mẫu. Nêu điều khoản, lịch giao và cảnh báo theo phần trình bày gọn bên dưới.
 Khi thay đổi bất kỳ thông tin nào, trình lại toàn bộ bảng mới.
 {CONCISE if skill_id != RETAIL else ""}"""
+
+
+def _codex_quote_rules(skill_id, paths):
+    price_type = "commercial" if skill_id == "lasa-bao-gia-khach-thuong-mai" else "retail"
+    return f"""
+- Tệp/thư mục thật trong dữ liệu chung: mẫu báo giá `{paths['template_file']}`, hướng dẫn điền mẫu `{paths['guide_file']}`, bảng giá thương mại `{paths['commercial_dir']}`, quy định giá bán lẻ `{paths['retail_rule_file']}`, tổng hợp báo giá NCC `{paths['ncc_dir']}`, báo giá gốc NCC `{paths['ncc_raw_dir']}`, ảnh LASA `{paths['images_dir']}`, ảnh Safety Jogger `{paths['jogger_images_dir']}`, danh bạ Kinh doanh `{paths['contacts_file']}`, thư mục báo giá tháng `{paths['quotes_month_dir']}`.
+{EXPORT_RULE}
+- quote_payload_json là chuỗi JSON để app đổ vào mẫu (thay ví dụ bằng dữ liệu đã xác minh): `{{"is_draft": true, "export_pdf": true, "price_type": "{price_type}", "payment_term": "3.1", "delivery_term": "5.1", "customer": {{"name": "...", "address": "...", "tax_code": "...", "contact": "...", "phone": "...", "email": "..."}}, "sales": {{"name": "...", "phone": "...", "email": "..."}}, "items": [{{"code": "...", "description": "...", "unit": "Đôi", "quantity": 5, "vat_rate": 0.08, "crm_retail_price_inc_vat": null, "approved_sell_price_ex_vat": null, "buy_price_inc_vat": null, "buy_price_ex_vat": null, "price_source": "...", "price_note": "...", "stock_note": "...", "delivery_note": "", "status_text": "...", "image_path": "/đường/dẫn/ảnh.jpg", "image_source": "..."}}]}}`. Giá riêng: price_type commercial + approved_sell_price_ex_vat. VAT dạng tỷ lệ (0.08). Các Size cùng mã, cùng giá, VAT và điều kiện giao gộp một item như file mẫu: description dòng 1 tên hàng, dòng sau `Size 40/2;Size 41/2` (Size/SL), quantity tổng, code dạng `JG_BR_S3_40 / _41`. is_draft=false chỉ khi người dùng yêu cầu bản chính thức.
+- Các trường lines/totals/customer điền khớp payload khi có; questions/warnings/pending điền nếu có, files=[] và quote_number=null."""
 
 
 # Câu trả lời do Codex tự viết như khi chạy skill trên ChatGPT; app chỉ hiển thị nguyên văn
@@ -500,8 +525,21 @@ def _message_rule(skill_id: str) -> str:
     if skill_id == DEBT:
         return '"message" là nguyên văn câu trả lời cuối của bạn theo skill, như khi chạy skill trực tiếp trên Codex.'
     if skill_id.startswith("lasa-bao-gia-") and skill_id != RETAIL:
-        return '"message" viết theo phần trình bày ở quy tắc báo giá bên trên.'
+        return ('"message" là nguyên văn câu trả lời của bạn theo skill (Markdown), viết gọn như ChatGPT: dòng tiêu đề in đậm '
+                '(khách, mã KH nếu có), bảng hàng, một câu VAT và tổng; chỉ thêm một câu cho điều Kinh doanh cần biết ngay '
+                '(thiếu hàng, giao không kịp) và câu hỏi thực sự cần để chốt. Ghi chú nội bộ cho nhân sự theo skill (tồn từng kho, '
+                'điều khoản đề xuất, nguồn/ngày giá, giá vốn, phần chưa xác minh) đặt ngắn gọn trong "warnings", không viết vào message.')
     return '"message" là một câu kết quả rõ ràng.'
+
+
+def _sale_text(text: str, attachments: Optional[list[str]] = None) -> str:
+    """Nguyên văn khung chat của sale; chỉ nối đường dẫn khi có tệp đính kèm."""
+    return text + ("\n\n" + "\n".join(attachments) if attachments else "")
+
+
+def _developer_instructions(job: dict) -> str:
+    """Skill và môi trường app, nạp một lần khi mở phiên Codex (không trộn vào lời sale)."""
+    return _first_prompt(job)
 
 
 def _first_prompt(job: dict) -> str:
@@ -552,32 +590,43 @@ def _first_prompt(job: dict) -> str:
     )
     crm_status_text = (
         f"ĐÃ ĐĂNG NHẬP ({owner_crm}) — tự tra AMIS bằng phiên này theo hướng dẫn bên dưới."
-        if crm_connected and skill_id == DEBT
+        if crm_connected and (skill_id == DEBT or _codex_only(job))
         else f"ĐÃ ĐĂNG NHẬP ({owner_crm}) — dữ liệu tra cứu trực tiếp nằm trong thẻ <du_lieu_amis_crm> bên dưới."
         if crm_connected and job.get("crm_lookup", {}).get("ok")
         else (
             f"ĐÃ ĐĂNG NHẬP tại {crm_profile_dir} nhưng tra tự động chưa ra kết quả ({job.get('crm_lookup', {}).get('error', '')})."
             if crm_connected
+            else "HẾT HẠN / CHƯA ĐĂNG NHẬP — không tra được AMIS; nói rõ cho người dùng bấm 'Quản lý phiên CRM' để kết nối lại rồi chạy lại." if _codex_only(job)
             else "CHƯA ĐĂNG NHẬP (nếu cần tra AMIS CRM thì ghi 'AMIS CRM' vào pending và làm tiếp phần còn lại bằng dữ liệu trong thư mục dữ liệu LASA)."
         )
     )
     crm_tool_hint = (
         f"""
 - **Công cụ tra cứu AMIS CRM chạy ngầm (khi cần tra thêm khách hàng, mã hàng hoặc tồn kho theo kho HCM/HN/KA mà `<du_lieu_amis_crm>` chưa có):**
-  + Tra tồn kho (`SL có thể đặt` theo từng kho): `python3 "{ROOT_DIR}/backend/scripts/crm_lookup.py" inventory --profile "{crm_profile_dir}" --query "<MÃ_HÀNG>"`
-  + Tra hàng hóa: `python3 "{ROOT_DIR}/backend/scripts/crm_lookup.py" product --profile "{crm_profile_dir}" --query "<MÃ_HOẶC_TÊN>"`
-  + Tra khách hàng: `python3 "{ROOT_DIR}/backend/scripts/crm_lookup.py" customer --profile "{crm_profile_dir}" --query "<TÊN_KH_HOẶC_MST>"`
-  *(Ưu tiên dùng công cụ CLI trên thay vì mở trình duyệt desktop để chạy ngầm ổn định và chính xác.)*"""
-        if crm_connected and crm_profile_dir
+  + Tra tồn kho (`SL có thể đặt` theo từng kho): `"{sys.executable}" "{CRM_LOOKUP_SCRIPT}" inventory --profile "{crm_profile_dir}" --query "<MÃ_HÀNG>"`
+  + Tra hàng hóa: `"{sys.executable}" "{CRM_LOOKUP_SCRIPT}" product --profile "{crm_profile_dir}" --query "<MÃ_HOẶC_TÊN>"`
+  + Tra khách hàng: `"{sys.executable}" "{CRM_LOOKUP_SCRIPT}" customer --profile "{crm_profile_dir}" --query "<TÊN_KH_HOẶC_MST>"`
+  *(Ưu tiên dùng công cụ CLI trên thay vì mở trình duyệt desktop để chạy ngầm ổn định và chính xác. Chạy thẳng, không đọc mã nguồn crm_lookup.py. Chạy lần lượt từng lệnh, không chạy song song vì dùng chung một phiên trình duyệt. `ok=false` là chưa tra được, không phải không có dữ liệu: chạy lại lệnh đó.)*"""
+        if crm_profile_dir and (crm_connected or _codex_only(job))
         else ""
     )
-    if _is_quote(job):
+    if _is_quote(job) and not _codex_only(job):
         crm_tool_hint = ""
     if skill_id == DEBT:
         crm_tool_hint = _debt_rules(crm_profile_dir if crm_connected else "")
     if skill_id == INVENTORY:
         crm_tool_hint = _inventory_rules(crm_profile_dir)
         crm_block += _pi_data_block(job.get("pi_lookup")) + _calc_block(job)
+    sale_block = "" if _codex_only(job) else f"""
+Thông tin Kinh doanh bàn giao:
+{_handover_block(job["handover"])}
+{_attachments_block(job.get("attachments") or [])}
+Yêu cầu:
+{job["request"]}
+"""
+    suggest_rule = "" if _codex_only(job) else "- Đặt suggested_reply là null khi còn câu hỏi hoặc đang chờ xác nhận.\n"
+    if _codex_only(job):
+        owner_name = (job.get("handover") or {}).get("quoter") or owner_name
     return f"""Bạn là trợ lý nghiệp vụ Kinh doanh của LASA, chạy trong app LASAAI. Làm đúng 100% quy trình của skill `{skill_id}` dưới đây.
 
 <quy_trinh skill="{skill_id}" dir="{skill_dir}">
@@ -598,16 +647,9 @@ Quy tắc khi chạy trong app:
 - Không gửi báo giá/hợp đồng cho khách, không bấm Lưu trên CRM khi người dùng chưa xác nhận.
 - Không đọc được nguồn nào thì ghi nguồn đó vào "pending", làm tiếp phần còn lại bằng nguồn đọc được.
 - "files" là đường dẫn đầy đủ của các file Excel/Word/PDF đã lưu. {_message_rule(skill_id)}
-- Đặt suggested_reply là null khi còn câu hỏi hoặc đang chờ xác nhận.
-- Số tiền là số VND, không định dạng. Thiếu thì để null.
+{suggest_rule}- Số tiền là số VND, không định dạng. Thiếu thì để null.
 - Người dùng gõ HỦY hoặc DỪNG thì dừng ngay, trả status "cancelled" và nói đã làm tới đâu.
-
-Thông tin Kinh doanh bàn giao:
-{_handover_block(job["handover"])}
-{_attachments_block(job.get("attachments") or [])}
-Yêu cầu:
-{job["request"]}
-"""
+{sale_block}"""
 
 
 def _reply_prompt(
@@ -649,10 +691,13 @@ def _build_cmd(job: dict, out_file: Path) -> list[str]:
         "--json",
         "--output-schema", str(schema),
         "-o", str(out_file),
-        *_config_args(_is_quote(job)),
+        *_config_args(_is_quote(job) and not _codex_only(job)),
     ]
     if job.get("thread_id"):
         return [BHLD_CODEX_BIN, "exec", "resume", *common, job["thread_id"], "-"]
+    if _codex_only(job):
+        # Chuỗi JSON (giữ Unicode) cũng là chuỗi TOML hợp lệ
+        common += ["-c", "developer_instructions=" + json.dumps(_developer_instructions(job), ensure_ascii=False)]
     return [BHLD_CODEX_BIN, "exec", *common, "-C", str(BHLD_WORKDIR), "-"]
 
 
@@ -947,6 +992,8 @@ async def _run_crm_prelookup(job: dict, text: str) -> Optional[dict]:
 
     owner_id = int(job.get("owner_id") or 0)
     if owner_id > 0:
+        from backend.services.crm_session_service import ensure_crm_session
+        await asyncio.to_thread(ensure_crm_session, owner_id)
         live_status = get_crm_status({"id": owner_id})
         job["crm_connected"] = bool(live_status.get("connected"))
         if live_status.get("profile_dir"):
@@ -1052,25 +1099,18 @@ async def _run_job(
         try:
             previous = job.get("result") or {}
             approved = job.pop("_quote_payload", None)
-            if (_is_quote(job) and approved and reply_text and not reply_attachments
+            codex_only = _codex_only(job)
+            if (_is_quote(job) and not codex_only and approved and reply_text and not reply_attachments
                     and reply_text == previous.get("suggested_reply")
-                    and previous["status"] == "done" and not previous["pending"] and not previous["questions"]):
-                from backend.scripts.render_quote_excel import render_quote
-                from backend.scripts.quote_validation import validate
-                validate(approved, previous)
-                output = await asyncio.to_thread(render_quote, dict(approved, approved=True), lambda: job.get("_cancel"))
-                if job.get("_cancel") and not output["ok"]:
-                    job["status"] = "cancelled"
-                    _finish(job)
-                    return
-                if not output["ok"]:
-                    job["_quote_payload"] = approved
-                    raise ValueError(output["error"])
-                job["result"] = dict(previous, message="Đã lưu và kiểm tra báo giá. Excel chỉ dùng nội bộ.",
-                                     suggested_reply=None, files=output["files"], quote_number=output["quote_number"])
-                job["status"], job["error"] = "done", None
-                _finish(job)
+                    and previous.get("status") == "done" and not previous.get("pending") and not previous.get("questions")):
+                await _export_quote(job, approved, previous)
                 return
+            if prompt is None and codex_only:
+                # Không tra trước: Codex tự đọc yêu cầu, tự tra AMIS bằng phiên của nhân sự như trên ChatGPT
+                job["progress"] = (job.get("progress") or []) + ["Kiểm tra phiên AMIS CRM"]
+                await asyncio.to_thread(_refresh_crm_status, job)
+                prompt = (_sale_text(reply_text, reply_attachments) if reply_text is not None
+                          else _sale_text(job["request"], job.get("attachments")))
             # Tự động tra trước AMIS CRM chạy ngầm ở CẢ lượt đầu lẫn các lượt trả lời bổ sung
             if prompt is None:
                 if reply_text is not None:
@@ -1087,8 +1127,11 @@ async def _run_job(
                     )
                     prompt = _first_prompt(job)
 
-            result = await asyncio.to_thread(_run_codex_profile_locked if job.get("skill_id") == DEBT else _run_codex_blocking,
-                                             job, prompt)
+            locked = job.get("skill_id") == DEBT or codex_only
+            result = await asyncio.to_thread(_run_codex_profile_locked if locked else _run_codex_blocking, job, prompt)
+            if codex_only:
+                await _codex_quote_result(job, result)
+                return
             if _is_quote(job) and result.get("status") in ("done", "need_info"):
                 result = await _quote_lookup(job, result)
                 result.pop("crm_queries", None)
@@ -1105,6 +1148,100 @@ async def _run_job(
             job["status"] = "error"
             job["error"] = str(e)
         _finish(job)
+
+
+def _refresh_crm_status(job: dict) -> None:
+    from backend.services.crm_session_service import ensure_crm_session, get_crm_status
+
+    owner_id = int(job.get("owner_id") or 0)
+    if owner_id > 0:
+        ensure_crm_session(owner_id)
+        live = get_crm_status({"id": owner_id})
+        job["crm_connected"] = bool(live.get("connected"))
+        if live.get("profile_dir"):
+            job["crm_profile_dir"] = live["profile_dir"]
+
+
+def _export_payload(raw) -> dict:
+    """Đọc và kiểm tra dữ liệu xuất file Codex gửi; sai hoặc thiếu thì báo ValueError."""
+    from backend.scripts.quote_validation import validate
+    if not raw:
+        raise ValueError("Thiếu quote_payload_json")
+    try:
+        payload = json.loads(raw)
+        validate(payload)
+    except (TypeError, KeyError, AttributeError, ArithmeticError) as exc:
+        raise ValueError(f"quote_payload_json sai cấu trúc: {exc}") from exc
+    payload.pop("approved", None)
+    payload["is_draft"] = payload.get("is_draft") is not False
+    return payload
+
+
+async def _codex_quote_result(job: dict, result: dict) -> None:
+    """Giữ nguyên câu trả lời của Codex; chỉ xuất file khi Codex báo tới bước tạo file."""
+    for attempt in range(2):
+        signal, _, hint = str(result.get("suggested_reply") or "").strip().partition(" ")
+        if signal not in EXPORT_SIGNALS:
+            signal, hint = None, str(result.get("suggested_reply") or "")
+        hint = hint.strip() or None
+        raw = result.pop("quote_payload_json", None)
+        result.pop("crm_queries", None)
+        result.update(files=[], quote_number=None, suggested_reply=hint)
+        status = result.get("status") if result.get("status") in ("need_info", "done", "cancelled", "error") else "done"
+        if signal not in EXPORT_SIGNALS or status != "done":
+            break
+        try:
+            payload = _export_payload(raw)
+        except ValueError as exc:
+            if attempt or job.get("_cancel"):
+                job["result"] = result
+                raise ValueError(f"Chưa xuất được file: {exc}") from exc
+            # Dữ liệu xuất thiếu/sai: nhờ Codex gửi lại đúng một lần
+            result = await asyncio.to_thread(
+                _run_codex_profile_locked, job,
+                f"App chưa xuất được file vì: {exc}. Gửi lại quote_payload_json đầy đủ theo bảng mới nhất và giữ tín hiệu "
+                "xuất file. Không tự điền số chưa có căn cứ; thiếu dữ liệu bắt buộc thì trả need_info và hỏi người dùng.\n"
+                + EXPORT_RULE)
+            continue
+        payload["export_pdf"] = EXPORT_SIGNALS[signal]
+        await _export_quote(job, payload, result, keep_message=True, check_preview=False)
+        return
+    job["result"] = result
+    job["error"] = None
+    job["status"] = status
+    _finish(job)
+
+
+def _join_done(message, done_msg: str, strip_action: bool) -> str:
+    text = str(message or "").strip()
+    if strip_action:
+        text = text.rsplit("\n\n", 1)[0]
+    return f"{text}\n\n{done_msg}" if text else done_msg
+
+
+async def _export_quote(job: dict, approved: dict, previous: dict, keep_message: bool = False,
+                        check_preview: bool = True) -> None:
+    """App xuất file từ bảng đã duyệt (không tốn Codex)."""
+    from backend.scripts.render_quote_excel import render_quote
+    from backend.scripts.quote_validation import validate
+    try:
+        validate(approved, previous if check_preview else None)
+        output = await asyncio.to_thread(render_quote, dict(approved, approved=True), lambda: job.get("_cancel"))
+        if job.get("_cancel") and not output["ok"]:
+            job["status"] = "cancelled"
+            _finish(job)
+            return
+        if not output["ok"]:
+            raise ValueError(output["error"])
+        done_msg = f"Đã lưu và kiểm tra báo giá số {output['quote_number']}. Excel chỉ dùng nội bộ."
+        job["result"] = dict(previous, message=(_join_done(previous.get("message"), done_msg, check_preview) if keep_message else done_msg),
+                             suggested_reply=previous.get("suggested_reply") if keep_message else None, files=output["files"], quote_number=output["quote_number"])
+        job["status"], job["error"] = "done", None
+    except Exception as e:  # noqa: BLE001
+        job["_quote_payload"] = approved
+        job["result"] = previous
+        job["status"], job["error"] = "error", str(e)
+    _finish(job)
 
 
 def _finish(job: dict) -> None:
@@ -1204,7 +1341,7 @@ async def reply_job(job: dict, text: str, attachments: Optional[list[str]] = Non
         job["status"] = "cancelled"
         _finish(job)
         return job
-    if _is_quote(job) and text.startswith("Duyệt và xuất ") and (text != (job.get("result") or {}).get("suggested_reply") or not job.get("_quote_payload") or attachments):
+    if _is_quote(job) and not _codex_only(job) and text.startswith("Duyệt và xuất ") and (text != (job.get("result") or {}).get("suggested_reply") or not job.get("_quote_payload") or attachments):
         raise ValueError("Mã duyệt không còn khớp. Hãy kiểm tra bảng mới nhất.")
     if attachments:
         job["attachments"] = list(dict.fromkeys([*(job.get("attachments") or []), *attachments]))

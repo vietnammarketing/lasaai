@@ -4,16 +4,21 @@ Kiến trúc chuẩn cho Server nhiều người dùng (WebApp + Mobile App):
 - KHÔNG mở cửa sổ trình duyệt trên máy chủ (`headless=True` 100%).
 - Mỗi nhân sự có thư mục phiên độc lập `data/crm_profiles/user_<id>/`.
 - Nhân sự nhập Email/SĐT & Mật khẩu AMIS CRM ngay trên giao diện WebApp:
-  + Mật khẩu chỉ dùng 1 lần để xác thực trực tiếp với MISA ID, TUYỆT ĐỐI KHÔNG lưu vào DB/disk.
+  + Mật khẩu được mã hóa (HMAC-SHA256, có kiểm tra toàn vẹn) lưu trong thư mục phiên của nhân sự
+    để app tự đăng nhập lại khi MISA hết phiên (~12 giờ). Ngắt kết nối thì xóa cùng thư mục phiên.
   + Nếu MISA yêu cầu mã OTP (2FA), hệ thống chuyển sang trạng thái `need_otp` để nhân sự
     nhập mã OTP ngay trên WebApp.
   + Nếu gặp CAPTCHA, dừng lại và báo rõ (không vượt CAPTCHA).
   + Sau khi đăng nhập thành công, cookie & session được giữ trong `user_<id>/` cho các lần sau.
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
+import secrets
 import queue
 import sys
 import shutil
@@ -23,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from backend.config import CRM_PROFILES_DIR
+from backend.config import CRM_PROFILES_DIR, DATA_DIR, ENV
 
 AMIS_CRM_URL = "https://amisapp.misa.vn/crm/account"
 log = logging.getLogger("lasaai.crm_login")
@@ -72,6 +77,20 @@ def _snap(page, uid: int, tag: str) -> str:
     except Exception as exc:  # chỉ phục vụ chẩn đoán, không làm hỏng luồng đăng nhập
         log.warning("CRM login user_%s [%s] không chụp được trang: %s", uid, tag, exc)
         return ""
+
+
+def _trust_device(page) -> None:
+    """Tick "Không hỏi lại trên thiết bị này" để các lần tự đăng nhập lại không cần OTP."""
+    try:
+        label = page.get_by_text("Không hỏi lại trên thiết bị này", exact=False).first
+        box = page.locator('input[type="checkbox"]:visible').first
+        if box.count() and not box.is_checked():
+            try:
+                box.check(timeout=2000)
+            except Exception:
+                label.click(timeout=2000)
+    except Exception as exc:
+        log.warning("Không tick được ô tin cậy thiết bị: %s", exc)
 
 
 def _fill_otp(page, code: str) -> bool:
@@ -137,6 +156,82 @@ def get_profile_lock(user_id: int) -> threading.Lock:
             lk = threading.Lock()
             _profile_locks[uid] = lk
         return lk
+
+
+# ── Lưu mật khẩu AMIS đã mã hóa để tự đăng nhập lại ──
+_KEY_FILE = DATA_DIR / "crm_secret.key"
+
+
+def _secret_key() -> bytes:
+    env_key = (ENV.get("CRM_SECRET_KEY") or "").strip()
+    if env_key:
+        return hashlib.sha256(env_key.encode()).digest()
+    if not _KEY_FILE.exists():
+        _KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(_KEY_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_hex(32))
+    return hashlib.sha256(_KEY_FILE.read_text().strip().encode()).digest()
+
+
+def _keystream(key: bytes, nonce: bytes, n: int) -> bytes:
+    out = b""
+    i = 0
+    while len(out) < n:
+        out += hmac.new(key, b"enc" + nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
+        i += 1
+    return out[:n]
+
+
+def _encrypt(text: str) -> str:
+    key = _secret_key()
+    nonce = secrets.token_bytes(16)
+    data = text.encode("utf-8")
+    ct = bytes(a ^ b for a, b in zip(data, _keystream(key, nonce, len(data))))
+    tag = hmac.new(key, b"mac" + nonce + ct, hashlib.sha256).digest()
+    return base64.b64encode(nonce + tag + ct).decode()
+
+
+def _decrypt(blob: str) -> str:
+    key = _secret_key()
+    raw = base64.b64decode(blob)
+    nonce, tag, ct = raw[:16], raw[16:48], raw[48:]
+    if not hmac.compare_digest(tag, hmac.new(key, b"mac" + nonce + ct, hashlib.sha256).digest()):
+        raise ValueError("Dữ liệu đăng nhập đã lưu không hợp lệ")
+    return bytes(a ^ b for a, b in zip(ct, _keystream(key, nonce, len(ct)))).decode("utf-8")
+
+
+def _cred_file(user_id: int) -> Path:
+    return user_crm_profile_dir(user_id) / "crm_credential.enc"
+
+
+def _save_credentials(user_id: int, username: str, password: str) -> None:
+    f = _cred_file(user_id)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(f), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(_encrypt(json.dumps({"u": username, "p": password})))
+
+
+def _load_credentials(user_id: int) -> Optional[tuple[str, str]]:
+    f = _cred_file(user_id)
+    if not f.exists():
+        return None
+    try:
+        d = json.loads(_decrypt(f.read_text().strip()))
+        return d["u"], d["p"]
+    except Exception:
+        log.warning("CRM user_%s: không đọc được mật khẩu đã lưu", user_id)
+        return None
+
+
+def has_saved_credentials(user_id: int) -> bool:
+    return _cred_file(int(user_id or 0)).exists()
+
+
+def _can_auto_relogin(uid: int, meta: dict) -> bool:
+    # Tự đăng nhập lại thất bại (MISA đòi OTP, đổi mật khẩu…) thì dừng hẳn để không gửi OTP liên tục
+    return bool(meta.get("expired")) and not meta.get("auto_relogin_failed_at") and has_saved_credentials(uid)
 
 
 def user_crm_profile_dir(user_id: int) -> Path:
@@ -207,6 +302,7 @@ def get_crm_status(user: dict) -> dict:
         "last_login_at": meta.get("last_login_at", ""),
         "last_refreshed_at": meta.get("last_refreshed_at", ""),
         "profile_dir": str(profile_dir),
+        "auto_relogin": has_saved_credentials(uid),
         "message": live.get("message") or default_msg,
     }
 
@@ -273,7 +369,8 @@ def _extract_error_text(page) -> str:
         return ""
 
 
-def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> None:
+def _run_headless_login(user: dict, crm_username: str, crm_password: str, auto: bool = False) -> bool:
+    """auto=True: app tự đăng nhập lại bằng mật khẩu đã lưu, không chờ OTP."""
     uid = int(user.get("id") or 0)
     profile_dir = user_crm_profile_dir(uid)
     profile_dir.mkdir(parents=True, exist_ok=True)
@@ -286,7 +383,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
         from playwright.sync_api import sync_playwright
     except Exception as exc:
         _set_state(uid, "error", f"Máy chủ thiếu Playwright: {exc}")
-        return
+        return False
 
     logged_in = False
     final_url = ""
@@ -310,7 +407,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                 if _page_has_captcha(page):
                     _set_state(uid, "error", "MISA ID đang yêu cầu xác minh CAPTCHA. Vui lòng thử lại sau hoặc dùng MISA AMIS Open API.")
                     ctx.close()
-                    return
+                    return False
 
                 # Tìm ô nhập Email / SĐT đăng nhập MISA ID
                 user_input = _find_first_visible(
@@ -330,7 +427,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                 if not user_input:
                     _set_state(uid, "error", "Không tìm thấy ô nhập tài khoản trên trang đăng nhập MISA AMIS.")
                     ctx.close()
-                    return
+                    return False
 
                 user_input.fill(crm_username)
 
@@ -359,7 +456,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                         "message": err_txt or "Không tìm thấy ô nhập mật khẩu MISA AMIS.",
                     }
                     ctx.close()
-                    return
+                    return False
 
                 pass_input.fill(crm_password)
 
@@ -394,12 +491,12 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                     if _page_has_captcha(page):
                         _set_state(uid, "error", "MISA ID yêu cầu xác minh CAPTCHA nên phiên tự động đã dừng lại.")
                         ctx.close()
-                        return
+                        return False
                     err_txt = _extract_error_text(page)
                     if err_txt and len(err_txt) > 3:
                         _set_state(uid, "error", f"MISA ID báo lỗi: {err_txt}")
                         ctx.close()
-                        return
+                        return False
                     # Kiểm tra có bước nhập mã OTP / xác thực 2 lớp không
                     otp_input = _find_first_visible(page, _OTP_SELECTORS, timeout_ms=500)
                     if otp_input:
@@ -415,9 +512,14 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                     elif err_txt:
                         _set_state(uid, "error", f"MISA ID báo lỗi: {err_txt}")
                         ctx.close()
-                        return
+                        return False
 
                 # Xử lý bước nhập OTP nếu MISA yêu cầu xác thực 2 lớp
+                if need_otp and not logged_in and auto:
+                    _snap(page, uid, "auto_can_otp")
+                    _set_state(uid, "error", "MISA yêu cầu nhập lại mã OTP — bấm 'Quản lý phiên CRM' để kết nối lại.")
+                    ctx.close()
+                    return False
                 if need_otp and not logged_in:
                     _set_state(uid, "need_otp", "MISA ID yêu cầu mã xác thực OTP (2 lớp). Hãy nhập mã 6 số vào ô bên dưới.")
                     try:
@@ -425,7 +527,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                     except queue.Empty:
                         _set_state(uid, "error", "Hết thời gian chờ nhập mã OTP (3 phút). Vui lòng bấm kết nối lại.")
                         ctx.close()
-                        return
+                        return False
 
                     _set_state(uid, "logging_in", "Đang xác nhận mã OTP với MISA ID...")
                     _snap(page, uid, "3_trang_otp")
@@ -433,7 +535,8 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                         where = _snap(page, uid, "3_khong_thay_o_otp")
                         _set_state(uid, "error", f"Không tìm thấy ô nhập OTP trên trang MISA. Trang hiện tại: {where}")
                         ctx.close()
-                        return
+                        return False
+                    _trust_device(page)
                     page.wait_for_timeout(800)
                     if "login" in (page.url or "").lower() or "misaid" in (page.url or "").lower():
                         confirm_btn = _find_first_visible(
@@ -467,7 +570,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                         else:
                             _set_state(uid, "error", f"Đã gửi OTP nhưng chưa vào được AMIS CRM. Trang dừng ở: {where}")
                         ctx.close()
-                        return
+                        return False
 
             try:
                 ctx.close()
@@ -475,7 +578,7 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                 pass
     except Exception as exc:
         _set_state(uid, "error", f"Lỗi kết nối AMIS CRM: {exc}")
-        return
+        return False
     finally:
         _otp_queues.pop(uid, None)
 
@@ -490,12 +593,19 @@ def _run_headless_login(user: dict, crm_username: str, crm_password: str) -> Non
                 "crm_account": crm_username,
                 "last_login_at": now_str,
                 "final_url": final_url,
+                "auto_relogin": True,
             },
         )
-        _set_state(uid, "connected", f"Đã kết nối & lưu phiên AMIS CRM ({crm_username}) lúc {now_str}!")
-    else:
-        if _login_states.get(uid, {}).get("step") != "error":
-            _set_state(uid, "error", "Chưa vào được giao diện AMIS CRM. Hãy kiểm tra lại tài khoản/mật khẩu MISA và thử lại.")
+        try:
+            _save_credentials(uid, crm_username, crm_password)
+        except Exception as exc:  # không lưu được thì vẫn dùng phiên hiện tại
+            log.warning("CRM user_%s: không lưu được mật khẩu: %s", uid, exc)
+        how = "Tự đăng nhập lại" if auto else "Đã kết nối & lưu phiên"
+        _set_state(uid, "connected", f"{how} AMIS CRM ({crm_username}) lúc {now_str}!")
+        return True
+    if _login_states.get(uid, {}).get("step") != "error":
+        _set_state(uid, "error", "Chưa vào được giao diện AMIS CRM. Hãy kiểm tra lại tài khoản/mật khẩu MISA và thử lại.")
+    return False
 
 
 def start_headless_crm_login(user: dict, crm_username: str, crm_password: str) -> dict:
@@ -644,6 +754,54 @@ def mark_crm_session_expired(user_id: int, reason: str = "") -> None:
     }
 
 
+def _auto_relogin_locked(uid: int) -> bool:
+    """Gọi khi đang giữ khóa profile: tự đăng nhập lại bằng mật khẩu đã lưu."""
+    creds = _load_credentials(uid)
+    if not creds:
+        return False
+    meta = _read_meta(uid)
+    user = {"id": uid, "username": meta.get("username", "")}
+    log.warning("CRM user_%s: phiên hết hạn, tự đăng nhập lại", uid)
+    try:
+        ok = _run_headless_login(user, creds[0], creds[1], auto=True)
+    except Exception as exc:
+        log.warning("CRM user_%s: tự đăng nhập lại lỗi: %s", uid, exc)
+        ok = False
+    if not ok:
+        meta = _read_meta(uid)
+        meta.update(connected=False, expired=True,
+                    auto_relogin_failed_at=datetime.now().strftime("%d/%m/%Y %H:%M"))
+        _write_meta(uid, meta)
+        reason = (_login_states.get(uid) or {}).get("message") or ""
+        _login_states[uid] = {"step": "error", "message":
+                              f"Phiên AMIS CRM hết hạn và app chưa tự đăng nhập lại được ({reason}). Bấm 'Quản lý phiên CRM' để kết nối lại."}
+    return ok
+
+
+def ensure_crm_session(user_id: int) -> bool:
+    """Trước khi chạy việc cần CRM: phiên hết hạn mà có mật khẩu đã lưu thì tự đăng nhập lại."""
+    uid = int(user_id or 0)
+    if uid <= 0:
+        return False
+    meta = _read_meta(uid)
+    if meta.get("connected"):
+        return True
+    if not _can_auto_relogin(uid, meta):
+        return False
+    t = _login_threads.get(uid)
+    if t and t.is_alive():
+        return False
+    lock = get_profile_lock(uid)
+    if not lock.acquire(timeout=60):
+        return False
+    try:
+        if _read_meta(uid).get("connected"):
+            return True
+        return _auto_relogin_locked(uid)
+    finally:
+        lock.release()
+
+
 def refresh_crm_session(user_id: int) -> bool:
     """Chạy ngầm mở AMIS CRM bằng subprocess (timeout cứng 45s) để gia hạn cookie/token; không bao giờ treo khóa."""
     uid = int(user_id or 0)
@@ -653,7 +811,7 @@ def refresh_crm_session(user_id: int) -> bool:
     if t and t.is_alive():
         return True
     meta = _read_meta(uid)
-    if not meta.get("connected"):
+    if not meta.get("connected") and not _can_auto_relogin(uid, meta):
         return False
     pdir = user_crm_profile_dir(uid)
     if not pdir.exists():
@@ -686,7 +844,7 @@ def refresh_crm_session(user_id: int) -> bool:
             timeout=45,
         )
         if proc.returncode != 0:
-            return True  # Lỗi tạm thời / mạng -> không đánh dấu hết hạn
+            return bool(meta.get("connected"))  # Lỗi tạm thời / mạng -> không đánh dấu hết hạn
         cur_url = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else ""
         if _is_crm_logged_in_url(cur_url):
             now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -698,7 +856,7 @@ def refresh_crm_session(user_id: int) -> bool:
             return True
 
         mark_crm_session_expired(uid)
-        return False
+        return _auto_relogin_locked(uid) if _can_auto_relogin(uid, _read_meta(uid)) else False
     except Exception:
         # Timeout hoặc lỗi mạng tạm thời -> tự hủy subprocess, nhả khóa, không đánh dấu hết hạn
         return True
@@ -723,7 +881,7 @@ def _keepalive_loop(interval_seconds: int) -> None:
                     except ValueError:
                         continue
                     meta = _read_meta(uid)
-                    if meta.get("connected"):
+                    if meta.get("connected") or _can_auto_relogin(uid, meta):
                         refresh_crm_session(uid)
         except Exception:
             pass

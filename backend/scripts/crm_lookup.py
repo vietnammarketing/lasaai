@@ -8,6 +8,7 @@ Hỗ trợ cả gọi CLI lẫn import trực tiếp từ `bhld_service.py`:
 """
 
 import argparse
+import os
 import json
 import re
 import sys
@@ -81,6 +82,57 @@ def _find_visible_table_input(page, selectors: list[str]):
     return None
 
 
+_GRID_TEXT_JS = """() => Array.from(document.querySelectorAll('table tbody tr, [role="row"]'))
+    .map(r => (r.innerText || '').trim()).filter(Boolean).join('\\n')"""
+_GRID_EMPTY = "Không có bản ghi nào"
+
+
+def _is_grid_response(resp, query: str) -> bool:
+    """Phản hồi bảng (`.../Account/Grid`, `.../Product/Grid`) của đúng từ khóa vừa gõ."""
+    try:
+        if resp.request.method != "POST" or not resp.url.split("?")[0].endswith("/Grid"):
+            return False
+        body = (resp.request.post_data or "").casefold()
+        return any(q.casefold() in body for q in (query, json.dumps(query, ensure_ascii=False)[1:-1], json.dumps(query)[1:-1]))
+    except Exception:
+        return False
+
+
+def _run_grid_search(page, selectors: list[str], query: str) -> bool:
+    """Gõ từ khóa và chờ đúng kết quả của nó. False = chưa tìm được (trang chậm, không có phản hồi)."""
+    deadline = time.time() + 20
+    target = None
+    while time.time() < deadline:
+        # Chờ cả bảng ban đầu để kết quả tải trang không đè lên kết quả tìm
+        target = _find_visible_table_input(page, selectors)
+        if target and page.evaluate(_GRID_TEXT_JS):
+            break
+        page.wait_for_timeout(200)
+    if not target:
+        return False
+    try:
+        before = page.evaluate(_GRID_TEXT_JS)
+        target.click(timeout=8000)
+        target.fill("")
+        target.press_sequentially(query, delay=20)
+        with page.expect_response(lambda r: _is_grid_response(r, query), timeout=15000) as info:
+            target.press("Enter")
+        if not info.value.ok:
+            return False
+    except Exception:
+        return False
+    # Có phản hồi rồi, chờ bảng vẽ xong: nội dung đổi và đứng yên (tối đa 3s nếu kết quả trùng bảng cũ)
+    end = time.time() + 3
+    last = None
+    while time.time() < end:
+        page.wait_for_timeout(300)
+        cur = page.evaluate(_GRID_TEXT_JS)
+        if cur and cur == last and (cur != before or _GRID_EMPTY in cur):
+            break
+        last = cur
+    return True
+
+
 def _search_on_page(page, kind: str, query: str) -> dict:
     if kind == "customer":
         selectors = [
@@ -96,17 +148,12 @@ def _search_on_page(page, kind: str, query: str) -> dict:
             'input[placeholder*="Tìm kiếm" i]',
         ]
 
-    target_input = _find_visible_table_input(page, selectors)
-    searched = False
-    if target_input:
-        target_input.click(timeout=8000)
-        target_input.fill("")
-        target_input.press_sequentially(query, delay=20)
-        target_input.press("Enter")
-        searched = True
-        page.wait_for_timeout(3200)
-    else:
-        page.wait_for_timeout(1500)
+    # Không tìm được thì phải báo lỗi: "0 dòng" chỉ được trả khi CRM thật sự đã tìm và không có
+    if not _run_grid_search(page, selectors, query):
+        page.reload(wait_until="domcontentloaded", timeout=30000)
+        if not _run_grid_search(page, selectors, query):
+            return {"ok": False, "kind": kind, "query": query, "searched": False, "headers": [], "rows": [],
+                    "error": "CRM tải chậm nên CHƯA tìm được từ khóa này. Đây không phải là không có dữ liệu, hãy chạy lại lệnh."}
 
     extracted = page.evaluate(
         """() => {
@@ -131,9 +178,12 @@ def _search_on_page(page, kind: str, query: str) -> dict:
         "ok": True,
         "kind": kind,
         "query": query,
-        "searched": searched,
+        "searched": True,
         "headers": extracted.get("headers", []),
         "rows": extracted.get("rows", []),
+        **({"note": "CRM tìm theo cụm chữ liền nhau. Trước khi kết luận khách chưa có, tìm lại bằng tên riêng "
+                    "(bỏ Công ty, Cổ phần, TNHH...) hoặc MST."}
+           if kind == "customer" and not extracted.get("rows") else {}),
     }
 
 
@@ -576,7 +626,19 @@ def main() -> None:
                         help="Khi Tất cả kho nhiều hơn các kho đã đọc, mở từng kho còn lại để chỉ ra hàng nằm ở đâu")
     args = parser.parse_args()
 
-    res = lookup_crm(args.kind, args.profile, args.query, warehouse=args.warehouse or None, locate_others=args.locate_others)
+    # Một profile trình duyệt chỉ mở được một lần: các lệnh chạy cùng lúc phải xếp hàng
+    lock_fh = None
+    try:
+        import fcntl
+        lock_fh = open(os.path.join(args.profile, ".crm_lookup.lock"), "w")
+        fcntl.flock(lock_fh, fcntl.LOCK_EX)
+    except (ImportError, OSError):
+        pass
+    try:
+        res = lookup_crm(args.kind, args.profile, args.query, warehouse=args.warehouse or None, locate_others=args.locate_others)
+    finally:
+        if lock_fh:
+            lock_fh.close()
     print(json.dumps(res, ensure_ascii=False, indent=2))
     sys.exit(0 if res.get("ok") else 1)
 
