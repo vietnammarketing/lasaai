@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   cancelBhldJob,
   createBhldJob,
+  fetchBhldHistory,
+  hideBhldJob,
   fetchBusinessSkillsApi,
   getBhldJob,
   replyBhldJob,
@@ -20,6 +22,8 @@ import type {
 import { EMPTY_HANDOVER } from './Bhld';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
+
+import { mergeHistory } from '../services/chatHistory';
 
 const STORAGE_KEY = 'lasaai_webapp_sessions_v1';
 
@@ -101,9 +105,17 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
       : currentUser.full_name,
   });
 
+  // Bản lưu tạm trong trình duyệt, tách theo tài khoản; bản chính nằm trên máy chủ
+  const storageKey = `${STORAGE_KEY}_u${currentUser.id}`;
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+      const own = localStorage.getItem(storageKey);
+      const legacy = own ? null : localStorage.getItem(STORAGE_KEY);
+      if (legacy) {
+        localStorage.setItem(storageKey, legacy);
+        localStorage.removeItem(STORAGE_KEY);
+      }
+      return JSON.parse(own || legacy || '[]');
     } catch {
       return [];
     }
@@ -111,9 +123,10 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [inputValue, setInputValue] = useState('');
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
-  const [isGenerating, setIsGenerating] = useState(false);
+  const [isSending, setIsGenerating] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const sendingRef = useRef(false); // đang gửi, chưa có mã phiên từ máy chủ
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const prevExternalSkillRef = useRef<string | undefined>(externalSkillId);
 
@@ -128,18 +141,18 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
   }, [externalSkillId]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(0, 40)));
-  }, [sessions]);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(sessions.slice(0, 50)));
+    } catch {
+      // Trình duyệt hết chỗ: không sao, lịch sử vẫn có trên máy chủ
+    }
+  }, [sessions, storageKey]);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
   const activeMessages: ChatMessage[] =
     activeSession && (activeSession.module || 'quote') === modeModule
       ? activeSession.messages
       : [];
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeMessages.length, isGenerating]);
 
   // Poll BHLĐ job while queued or running
   const activeBhldMsg = [...activeMessages]
@@ -149,6 +162,44 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
         m.role === 'bot' &&
         Boolean(m.bhld && (m.bhld.status === 'queued' || m.bhld.status === 'running')),
     );
+
+  // Đang chạy có thể do máy khác gửi, hoặc do vừa tải lại trang
+  const isGenerating = isSending || Boolean(activeBhldMsg);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeMessages.length, isGenerating]);
+
+  // Đồng bộ lịch sử với máy chủ: khi mở app, khi quay lại tab, và mỗi 10 giây
+  const busyRef = useRef<string | null>(null);
+  busyRef.current = isGenerating ? activeSessionId : null;
+  useEffect(() => {
+    let cursor = 0;
+    let stopped = false;
+    let loading = false;
+    const sync = async () => {
+      if (loading || document.hidden || sendingRef.current) return;
+      loading = true;
+      try {
+        const h = await fetchBhldHistory(cursor);
+        if (stopped || sendingRef.current) return;
+        setSessions((prev) => mergeHistory(prev, h, busyRef.current));
+        cursor = h.cursor;
+      } catch {
+        // mất mạng: thử lại lần sau
+      } finally {
+        loading = false;
+      }
+    };
+    sync();
+    const timer = window.setInterval(sync, 10000);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [currentUser.id]);
 
   useEffect(() => {
     if (!activeBhldMsg?.bhld || !activeSessionId) return;
@@ -190,7 +241,7 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
     }, 2000);
 
     return () => window.clearInterval(timer);
-  }, [activeBhldMsg?.bhld?.id, activeBhldMsg?.bhld?.status, activeSessionId]);
+  }, [activeBhldMsg?.id, activeBhldMsg?.bhld?.id, activeBhldMsg?.bhld?.status, activeSessionId]);
 
   const handleAddFile = (file: File) => {
     const item: AttachedFile = {
@@ -320,6 +371,7 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
 
     // ── Nhánh 1: Báo giá BHLĐ (LASA) ──
     if (modeModule === 'bhld') {
+      sendingRef.current = true;
       try {
         const uploadedPaths: string[] = [];
         for (const af of filesToUpload) {
@@ -351,9 +403,8 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
               : s,
           ),
         );
-        if (job.status !== 'queued' && job.status !== 'running') {
-          setIsGenerating(false);
-        }
+        // Từ đây trạng thái đang chạy lấy theo chính phiên đó
+        setIsGenerating(false);
       } catch (err: any) {
         const errMsg: ChatMessage = {
           id: `e_${Date.now()}`,
@@ -366,6 +417,8 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
           ),
         );
         setIsGenerating(false);
+      } finally {
+        sendingRef.current = false;
       }
     }
   };
@@ -428,7 +481,16 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
                       <button
                         type="button"
                         className="px-2 text-red-500"
-                        onClick={() => {
+                        onClick={async () => {
+                          try {
+                            if (s.bhldJobId) await hideBhldJob(s.bhldJobId);
+                          } catch (err: any) {
+                            // Phiên cũ máy chủ không còn giữ thì chỉ xóa trên máy này
+                            if (!/không tìm thấy/i.test(err?.message || '')) {
+                              onToast(`Chưa xóa được: ${err?.message || 'lỗi kết nối'}`);
+                              return;
+                            }
+                          }
                           setSessions((prev) => prev.filter((x) => x.id !== s.id));
                           if (activeSessionId === s.id) setActiveSessionId(null);
                           onToast('Đã xóa phiên báo giá');

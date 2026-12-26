@@ -41,7 +41,8 @@ from backend.scripts.crm_lookup import batch_lookup_crm
 CRM_LOOKUP_SCRIPT = ROOT_DIR / "backend" / "scripts" / "crm_lookup.py"
 
 ACTIVE_STATUSES = {"queued", "running"}
-MAX_JOBS_KEPT = 200
+HISTORY_SHOWN = 50
+MAX_JOBS_PER_OWNER = 200  # lịch sử giữ riêng từng tài khoản, người này không đẩy mất của người kia
 MAX_PROGRESS = 40
 CANCEL_WORDS = {"huy", "hủy", "dung", "dừng", "stop", "cancel"}
 EXPORT_SIGNALS = {"__EXPORT__": False, "__EXPORT_PDF__": True}  # Codex báo: chỉ duyệt/xuất bảng hiện tại
@@ -73,12 +74,20 @@ def _load_jobs() -> None:
         if job.get("status") in ACTIVE_STATUSES:
             job["status"] = "error"
             job["error"] = "Server khởi động lại khi đang chạy. Gửi lại câu trả lời để chạy tiếp."
+            if len(job.get("inputs") or []) > len(job.get("turns") or []):
+                job.setdefault("turns", []).append({"status": "error", "result": job.get("result"), "error": job["error"],
+                                                    "duration_seconds": 0, "at": job.get("updated_at") or time.time()})
         _jobs[job["id"]] = job
 
 
 def _save_jobs() -> None:
     with _save_lock:
-        jobs = sorted(_jobs.values(), key=lambda j: j["created_at"])[-MAX_JOBS_KEPT:]
+        kept: dict = {}
+        for j in sorted(_jobs.values(), key=lambda j: j["created_at"], reverse=True):
+            mine = kept.setdefault(j.get("owner_id"), [])
+            if len(mine) < MAX_JOBS_PER_OWNER or j.get("status") in ACTIVE_STATUSES:
+                mine.append(j)
+        jobs = sorted((j for mine in kept.values() for j in mine), key=lambda j: j["created_at"])
         tmp = BHLD_JOBS_FILE.with_suffix(".tmp")
         tmp.write_text(json.dumps(jobs, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, BHLD_JOBS_FILE)
@@ -128,6 +137,60 @@ def list_jobs_for_user(user: dict) -> list[dict]:
     if not is_mgr:
         items = [j for j in items if j.get("owner_id") == uid]
     return [public_job(j) for j in items[:50]]
+
+
+def _add_input(job: dict, text: str, attachments: Optional[list[str]] = None) -> None:
+    """Ghi lại nguyên văn câu sale gõ; inputs[i] ứng với turns[i]."""
+    inputs = job.setdefault("inputs", [])
+    # Phiên tạo trước khi có tính năng này: câu đầu là request, các câu sau không còn nguyên văn
+    while len(inputs) < len(job.get("turns") or []):
+        inputs.append({"text": None if inputs else job.get("request"), "files": []})
+    inputs.append({"text": text, "files": [re.sub(r"^[0-9a-f]{8}_", "", Path(p).name) for p in attachments or []]})
+
+
+def _history_item(job: dict) -> dict:
+    """Một phiên chat đầy đủ: từng câu sale gõ và kết quả của lượt đó."""
+    turns = job.get("turns") or []
+    inputs = list(job.get("inputs") or [])
+    active = job.get("status") in ACTIVE_STATUSES
+    n = max(1, len(turns) + (1 if active else 0))  # phiên rất cũ không có turns vẫn hiện kết quả cuối
+    while len(inputs) < n:
+        inputs.append({"text": None if inputs else job.get("request"), "files": []})
+    current = public_job(job)
+    for k in ("inputs", "turns", "crm_lookup", "pi_lookup", "handover", "request", "attachments", "crm_profile_dir"):
+        current.pop(k, None)
+    items, ran = [], 0.0
+    for i in range(n):
+        if i == n - 1:
+            snap = current
+        else:
+            t = turns[i]
+            ran += float(t.get("duration_seconds") or 0)
+            snap = {"id": job["id"], "skill_id": job.get("skill_id"), "status": t.get("status"), "result": t.get("result"),
+                    "error": t.get("error"), "progress": [], "created_at": job["created_at"], "updated_at": t.get("at"),
+                    "finished_at": t.get("at"), "active_seconds": round(ran, 1), "active_completed_seconds": round(ran, 1)}
+        items.append({"text": inputs[i].get("text"), "files": inputs[i].get("files") or [], "job": snap})
+    return {"job_id": job["id"], "skill_id": job.get("skill_id"), "created_at": job["created_at"],
+            "updated_at": job.get("updated_at") or job["created_at"], "items": items}
+
+
+def chat_history(user: dict, since: float = 0) -> dict:
+    """Lịch sử chat của chính tài khoản này, dùng chung cho mọi máy. since: chỉ lấy phiên đổi sau mốc đó."""
+    mine = sorted((j for j in _jobs.values() if j.get("owner_id") == user.get("id")),
+                  key=lambda j: j["created_at"], reverse=True)
+    shown = [j for j in mine if not j.get("hidden")][:HISTORY_SHOWN]
+    return {
+        "sessions": [_history_item(j) for j in shown
+                     if float(j.get("updated_at") or j["created_at"]) > since or j.get("status") in ACTIVE_STATUSES],
+        "hidden": [j["id"] for j in mine if j.get("hidden")],
+        "cursor": max([since, *(float(j.get("updated_at") or j["created_at"]) for j in shown)]),
+    }
+
+
+def hide_job(job: dict) -> None:
+    """Sale xóa phiên khỏi lịch sử: ẩn trên mọi máy, dữ liệu và file báo giá vẫn còn."""
+    job["hidden"] = True
+    _save_jobs()
 
 
 def codex_available() -> bool:
@@ -1329,6 +1392,7 @@ async def create_job(
         "finished_at": None,
     }
     _jobs[job["id"]] = job
+    _add_input(job, request, attachments)
     _start(job, None)
     return job
 
@@ -1339,10 +1403,12 @@ async def reply_job(job: dict, text: str, attachments: Optional[list[str]] = Non
     if text.strip().lower().strip(".! ") in CANCEL_WORDS:
         job.pop("_quote_payload", None)
         job["status"] = "cancelled"
+        _add_input(job, text)
         _finish(job)
         return job
     if _is_quote(job) and not _codex_only(job) and text.startswith("Duyệt và xuất ") and (text != (job.get("result") or {}).get("suggested_reply") or not job.get("_quote_payload") or attachments):
         raise ValueError("Mã duyệt không còn khớp. Hãy kiểm tra bảng mới nhất.")
+    _add_input(job, text, attachments)
     if attachments:
         job["attachments"] = list(dict.fromkeys([*(job.get("attachments") or []), *attachments]))
     if not job.get("thread_id") and not job.get("_quote_payload"):

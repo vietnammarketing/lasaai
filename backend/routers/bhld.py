@@ -115,6 +115,21 @@ async def create_job(payload: BhldJobCreate, request: Request):
     return bhld_service.public_job(job)
 
 
+@router.get("/history")
+async def chat_history(request: Request, since: float = 0):
+    return bhld_service.chat_history(get_current_user(request), since)
+
+
+@router.post("/jobs/{job_id}/hide")
+async def hide_job(job_id: str, request: Request):
+    user = get_current_user(request)
+    job = _job_or_404(job_id, user)
+    if job.get("owner_id") != user.get("id"):
+        raise HTTPException(403, "Chỉ chủ phiên mới xóa được lịch sử của mình.")
+    bhld_service.hide_job(job)
+    return {"ok": True}
+
+
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: str, request: Request):
     user = get_current_user(request)

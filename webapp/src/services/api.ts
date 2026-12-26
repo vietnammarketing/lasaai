@@ -1,5 +1,6 @@
 import type {
   BhldHandover,
+  BhldHistory,
   BhldJob,
   BusinessSkillInfo,
   ChatResponse,
@@ -292,6 +293,15 @@ export function replyBhldJob(
 
 export function getBhldJob(jobId: string): Promise<BhldJob> {
   return request<BhldJob>(`/api/bhld/jobs/${jobId}`);
+}
+
+/** Lịch sử chat theo tài khoản, lưu trên máy chủ nên máy nào cũng thấy. */
+export function fetchBhldHistory(since = 0): Promise<BhldHistory> {
+  return request<BhldHistory>(`/api/bhld/history?since=${since}`);
+}
+
+export function hideBhldJob(jobId: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/bhld/jobs/${jobId}/hide`, { method: 'POST' });
 }
 
 export function cancelBhldJob(jobId: string): Promise<BhldJob> {

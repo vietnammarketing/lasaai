@@ -159,6 +159,20 @@ export interface BhldJob {
 }
 
 
+export interface BhldHistorySession {
+  job_id: string;
+  skill_id: string;
+  created_at: number;
+  updated_at: number;
+  items: { text: string | null; files: string[]; job: BhldJob }[];
+}
+
+export interface BhldHistory {
+  sessions: BhldHistorySession[];
+  hidden: string[];
+  cursor: number;
+}
+
 export interface CrmSessionStatus {
   user_id: number;
   full_name: string;
