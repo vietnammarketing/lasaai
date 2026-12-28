@@ -45,25 +45,18 @@ const QUOTE_TYPES = [
   { id: 'lasa-bao-gia-khach-thuong-mai', title: 'Khách thương mại', icon: '🤝' },
 ];
 // Mẫu prompt chuẩn hiện mờ khi ô nhập trống: Tab để điền, Tab tiếp để nhảy qua từng ô <...>.
+// Chỉ các ý bắt buộc theo skill; ý tùy chọn nằm ở PROMPT_HINTS bên dưới ô chat.
+const quoteTemplate = (customer: string) =>
+  [`Khách hàng: <${customer}>`, 'Hàng hóa:', '- <mã hoặc tên hàng, màu>, size <cỡ>, <số lượng + ĐVT>'].join('\n');
 const PROMPT_TEMPLATES: Record<string, string> = {
-  'lasa-bao-gia-khach-truc-tiep': [
-    'Báo giá khách sử dụng trực tiếp',
-    '- Khách hàng: <tên doanh nghiệp hoặc MST>',
-    '- Hàng hóa:',
-    '  + <mã/tên hàng> size <size> × <SL> <ĐVT>',
-  ].join('\n'),
-  'lasa-bao-gia-khach-le': [
-    'Báo giá khách lẻ',
-    '- Khách hàng: <tên khách>',
-    '- Hàng hóa:',
-    '  + <mã/tên hàng> size <size> × <SL> <ĐVT>',
-  ].join('\n'),
-  'lasa-bao-gia-khach-thuong-mai': [
-    'Báo giá khách thương mại',
-    '- Khách hàng: <tên doanh nghiệp hoặc MST>',
-    '- Hàng hóa:',
-    '  + <mã/tên hàng> size <size> × <SL> <ĐVT>',
-  ].join('\n'),
+  'lasa-bao-gia-khach-truc-tiep': quoteTemplate('tên công ty hoặc MST'),
+  'lasa-bao-gia-khach-thuong-mai': quoteTemplate('tên công ty hoặc MST'),
+  'lasa-bao-gia-khach-le': quoteTemplate('tên khách'),
+};
+const PROMPT_HINTS: Record<string, string> = {
+  'lasa-bao-gia-khach-truc-tiep': 'nơi giao, ngày cần hàng, giá riêng đã chốt',
+  'lasa-bao-gia-khach-thuong-mai': 'nơi giao, ngày cần hàng, giá thương mại đã duyệt',
+  'lasa-bao-gia-khach-le': 'nơi giao, phí giao đã chốt',
 };
 const FALLBACK_SKILLS: BusinessSkillInfo[] = [
   {
@@ -626,6 +619,11 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
           placeholder={`Nhập yêu cầu ${currentSkill.title.toLowerCase()} hoặc đính kèm file...`}
           ghostSuggestion={ghostSuggestion}
         />
+        {activeMessages.length === 0 && PROMPT_HINTS[selectedSkillId] && (
+          <p className="composer-hint">
+            Có thì ghi thêm: {PROMPT_HINTS[selectedSkillId]}. Thêm dòng hàng: Shift + Enter.
+          </p>
+        )}
       </div>
     </div>
   );

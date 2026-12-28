@@ -564,6 +564,41 @@ body {
   padding: 4px 4px 8px 2px;
 }
 
+.composer-input {
+  display: grid;
+  cursor: text;
+}
+
+.composer-input > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.composer-ghost {
+  pointer-events: none;
+  font-size: 15.5px;
+  line-height: 30px;
+  color: #64748b;
+  padding: 1px 4px 8px 2px;
+}
+
+.ghost-field {
+  background: #f1f5f9;
+  color: #64748b;
+  border-radius: 7px;
+  padding: 3px 8px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.composer-hint {
+  max-width: 1200px;
+  margin: 10px auto 0;
+  padding: 0 18px;
+  font-size: 13px;
+  color: #64748b;
+}
+
 .composer-actions {
   display: flex;
   align-items: center;

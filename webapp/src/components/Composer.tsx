@@ -2,6 +2,19 @@ import { VoiceBar } from './VoiceBar';
 import React, { useEffect, useRef, useState } from 'react';
 import type { AttachedFile } from '../types/api';
 
+/** Gợi ý mờ: chỗ cần điền <...> hiện thành ô nhạt thay cho dấu ngoặc. */
+const GhostText: React.FC<{ text: string }> = ({ text }) => (
+  <div className="composer-ghost" aria-hidden="true">
+    {text.split('\n').map((line, i) => (
+      <div key={i}>
+        {line.split(/(<[^<>]+>)/).map((part, k) =>
+          /^<[^<>]+>$/.test(part) ? <span key={k} className="ghost-field">{part.slice(1, -1)}</span> : part,
+        )}
+      </div>
+    ))}
+  </div>
+);
+
 interface ComposerProps {
   value: string;
   onChange: (val: string) => void;
@@ -77,9 +90,7 @@ export const Composer: React.FC<ComposerProps> = ({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const ghostLines = activeGhost ? activeGhost.split('\n').length : 0;
-    const minH = ghostLines > 1 ? ghostLines * 22 : activeGhost && activeGhost.length > 75 ? 52 : 24;
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, minH), 320)}px`;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 24), 320)}px`;
   }, [value, activeGhost]);
 
   // Chọn ô cần điền kế tiếp dạng <...> sau vị trí con trỏ (quay vòng về đầu)
@@ -257,22 +268,26 @@ export const Composer: React.FC<ComposerProps> = ({
         )}
 
         {micStatus && <div role="status" style={{fontSize: 13, padding: '4px 10px', color: isRecording ? '#185aa5' : '#984311'}}>{micStatus}</div>}
+        <div className="composer-input" onClick={() => textareaRef.current?.focus()}>
+        {activeGhost && <GhostText text={activeGhost} />}
         <textarea
           ref={textareaRef}
           id="prompt-textarea"
-          rows={activeGhost ? Math.max(activeGhost.split('\n').length, activeGhost.length > 75 ? 2 : 1) : 1}
+          rows={1}
+          aria-placeholder={activeGhost || undefined}
           value={value}
           onChange={(e) => { cancelDictation(); onChange(e.target.value); }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder={
-            activeGhost ||
-            placeholder ||
-            'Nhập nội dung yêu cầu báo giá... (Enter để gửi, Shift + Enter xuống dòng)'
+            activeGhost
+              ? ''
+              : placeholder || 'Nhập nội dung yêu cầu báo giá... (Enter để gửi, Shift + Enter xuống dòng)'
           }
           // Điện thoại: không tự bật bàn phím khi mở app (che mất giao diện)
           autoFocus={!window.matchMedia('(pointer: coarse)').matches}
         />
+        </div>
 
         <div className="composer-actions">
           <div className="composer-left-tools">
