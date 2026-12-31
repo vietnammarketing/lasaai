@@ -162,10 +162,10 @@ function parseHash(): { mod: ModuleKey; tab: number } {
   return { mod, tab: !Number.isNaN(tabNum) && tabNum >= 0 && tabNum < maxTabs ? tabNum : 0 };
 }
 
-/** Demo giai đoạn 1: menu chỉ còn các nhóm này. Đổi thành null để hiện lại toàn bộ menu. */
-const DEMO_SKILL_GROUPS: string[] | null = ['bao_gia', 'kho_hang'];
+/** Demo giai đoạn 1: nhóm ẩn với nhân sự Kinh doanh, giám đốc vẫn thấy đủ. Để [] là hiện lại tất cả. */
+const HIDDEN_FOR_SALES: string[] = ['don_hang', 'hop_dong'];
 
-const ALL_SKILL_GROUPS = [
+const BUSINESS_SKILL_TREE = [
   {
     id: 'bao_gia',
     icon: '💼',
@@ -221,8 +221,6 @@ const ALL_SKILL_GROUPS = [
   },
 ] as const;
 
-const BUSINESS_SKILL_TREE = ALL_SKILL_GROUPS.filter((g) => !DEMO_SKILL_GROUPS || DEMO_SKILL_GROUPS.includes(g.id));
-
 function knownBusinessSkill(id: string) {
   return BUSINESS_SKILL_TREE.some(group => group.items.some(item => item.id === id));
 }
@@ -267,9 +265,7 @@ export const App: React.FC = () => {
       sessionStorage.setItem('lasa-business-skill', businessSkillId);
     } catch {}
   }, [mod, tab, businessSkillId]);
-  const [expandedSkillGroups, setExpandedSkillGroups] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries((DEMO_SKILL_GROUPS || []).map((id) => [id, true])),
-  );
+  const [expandedSkillGroups, setExpandedSkillGroups] = useState<Record<string, boolean>>({});
   const [managerBizExpanded, setManagerBizExpanded] = useState<boolean>(false);
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
@@ -391,14 +387,13 @@ export const App: React.FC = () => {
     }
   }, [currentUser, allowedModuleKeys, mod]);
 
-  // Demo: Tổng quan đang ẩn nên mở thẳng khung chat Kinh doanh
-  const demoMenu = !!DEMO_SKILL_GROUPS && allowedModuleKeys.includes('business');
+  const isDirector = currentUser?.role === 'admin' || currentUser?.department === 'Ban giám đốc';
+  const skillTree = BUSINESS_SKILL_TREE.filter((g) => isDirector || !HIDDEN_FOR_SALES.includes(g.id));
+  // Link cũ hoặc phiên trước đang mở skill bị ẩn -> về báo giá mặc định
+  const skillHidden = !!currentUser && !skillTree.some((g) => g.items.some((sk) => sk.id === businessSkillId));
   useEffect(() => {
-    if (demoMenu && (mod === 'overview' || (mod === 'business' && tab !== 1))) {
-      setMod('business');
-      setTab(1);
-    }
-  }, [demoMenu, mod, tab]);
+    if (skillHidden) setBusinessSkillId('lasa-bao-gia-khach-truc-tiep');
+  }, [skillHidden]);
 
   useEffect(() => {
     const handleDocClick = (e: MouseEvent) => {
@@ -1167,23 +1162,21 @@ export const App: React.FC = () => {
               nonOverviewMods.length === 1 &&
               nonOverviewMods[0] === 'business';
 
-            if (isDedicatedSalesStaff || demoMenu) {
+            if (isDedicatedSalesStaff) {
               return (
                 <>
-                  {!demoMenu && (
-                    <button
-                      type="button"
-                      className={`nav ${mod === 'overview' ? 'active' : ''}`}
-                      onClick={() => navigate('overview', 0)}
-                    >
-                      <span>🏠</span>
-                      <span>Tổng quan</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className={`nav ${mod === 'overview' ? 'active' : ''}`}
+                    onClick={() => navigate('overview', 0)}
+                  >
+                    <span>🏠</span>
+                    <span>Tổng quan</span>
+                  </button>
 
                   <div className="sidebar-section-divider">Nghiệp vụ Kinh doanh</div>
 
-                  {BUSINESS_SKILL_TREE.map((group) => {
+                  {skillTree.map((group) => {
                     const isOpen = !!expandedSkillGroups[group.id];
                     const hasActiveChild =
                       mod === 'business' &&
@@ -1273,7 +1266,7 @@ export const App: React.FC = () => {
 
                   {bizOpen && (
                     <div className="sidebar-nested-wrap">
-                      {BUSINESS_SKILL_TREE.map((group) => {
+                      {skillTree.map((group) => {
                         const isOpen = !!expandedSkillGroups[`mgr_${group.id}`];
                         return (
                           <div key={group.id}>
