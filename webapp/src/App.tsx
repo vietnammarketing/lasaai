@@ -162,7 +162,10 @@ function parseHash(): { mod: ModuleKey; tab: number } {
   return { mod, tab: !Number.isNaN(tabNum) && tabNum >= 0 && tabNum < maxTabs ? tabNum : 0 };
 }
 
-const BUSINESS_SKILL_TREE = [
+/** Demo giai đoạn 1: menu chỉ còn các nhóm này. Đổi thành null để hiện lại toàn bộ menu. */
+const DEMO_SKILL_GROUPS: string[] | null = ['bao_gia', 'kho_hang'];
+
+const ALL_SKILL_GROUPS = [
   {
     id: 'bao_gia',
     icon: '💼',
@@ -218,6 +221,8 @@ const BUSINESS_SKILL_TREE = [
   },
 ] as const;
 
+const BUSINESS_SKILL_TREE = ALL_SKILL_GROUPS.filter((g) => !DEMO_SKILL_GROUPS || DEMO_SKILL_GROUPS.includes(g.id));
+
 function knownBusinessSkill(id: string) {
   return BUSINESS_SKILL_TREE.some(group => group.items.some(item => item.id === id));
 }
@@ -262,7 +267,9 @@ export const App: React.FC = () => {
       sessionStorage.setItem('lasa-business-skill', businessSkillId);
     } catch {}
   }, [mod, tab, businessSkillId]);
-  const [expandedSkillGroups, setExpandedSkillGroups] = useState<Record<string, boolean>>({});
+  const [expandedSkillGroups, setExpandedSkillGroups] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries((DEMO_SKILL_GROUPS || []).map((id) => [id, true])),
+  );
   const [managerBizExpanded, setManagerBizExpanded] = useState<boolean>(false);
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
@@ -383,6 +390,15 @@ export const App: React.FC = () => {
       setTab(0);
     }
   }, [currentUser, allowedModuleKeys, mod]);
+
+  // Demo: Tổng quan đang ẩn nên mở thẳng khung chat Kinh doanh
+  const demoMenu = !!DEMO_SKILL_GROUPS && allowedModuleKeys.includes('business');
+  useEffect(() => {
+    if (demoMenu && (mod === 'overview' || (mod === 'business' && tab !== 1))) {
+      setMod('business');
+      setTab(1);
+    }
+  }, [demoMenu, mod, tab]);
 
   useEffect(() => {
     const handleDocClick = (e: MouseEvent) => {
@@ -1151,17 +1167,19 @@ export const App: React.FC = () => {
               nonOverviewMods.length === 1 &&
               nonOverviewMods[0] === 'business';
 
-            if (isDedicatedSalesStaff) {
+            if (isDedicatedSalesStaff || demoMenu) {
               return (
                 <>
-                  <button
-                    type="button"
-                    className={`nav ${mod === 'overview' ? 'active' : ''}`}
-                    onClick={() => navigate('overview', 0)}
-                  >
-                    <span>🏠</span>
-                    <span>Tổng quan</span>
-                  </button>
+                  {!demoMenu && (
+                    <button
+                      type="button"
+                      className={`nav ${mod === 'overview' ? 'active' : ''}`}
+                      onClick={() => navigate('overview', 0)}
+                    >
+                      <span>🏠</span>
+                      <span>Tổng quan</span>
+                    </button>
+                  )}
 
                   <div className="sidebar-section-divider">Nghiệp vụ Kinh doanh</div>
 
