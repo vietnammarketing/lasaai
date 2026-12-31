@@ -3,6 +3,7 @@ import { Markdown, hasMarkdownTable } from './Markdown';
 import React, { useEffect, useState } from 'react';
 import type { BhldHandover, BhldJob } from '../types/api';
 import { bhldFileUrl } from '../services/api';
+import { isCodexFirst } from '../services/chatHistory';
 
 export const EMPTY_HANDOVER: BhldHandover = {
   crm_status: '',
@@ -153,9 +154,9 @@ export const BhldCard: React.FC<{ job: BhldJob }> = ({ job }) => {
   const timers = useJobTimers(job);
   const r = job.result;
   const hasPrice = !!r?.lines?.some((l) => l.unit_price != null || l.amount != null);
-  // Báo giá: hiển thị nguyên văn câu trả lời của Codex như trên ChatGPT,
+  // Báo giá, lên đơn: hiển thị nguyên văn câu trả lời của Codex như trên ChatGPT,
   // app không dựng thêm bảng, tổng, khung câu hỏi hay biểu tượng trạng thái.
-  const fullAnswer = !!r && !r.retail && (job.skill_id || '').startsWith('lasa-bao-gia-');
+  const fullAnswer = !!r && !r.retail && isCodexFirst(job.skill_id || '');
 
   return (
     <>

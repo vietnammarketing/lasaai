@@ -36,8 +36,11 @@ from backend.config import (
 )
 from backend.services.crm_session_service import get_crm_status
 from backend.scripts.crm_lookup import batch_lookup_crm
+from backend.scripts.crm_sale_order import LIVE_LOCKED
 
 CRM_LOOKUP_SCRIPT = ROOT_DIR / "backend" / "scripts" / "crm_lookup.py"
+CRM_ORDER_SCRIPT = ROOT_DIR / "backend" / "scripts" / "crm_sale_order.py"
+CRM_VTP_SCRIPT = ROOT_DIR / "backend" / "scripts" / "crm_vtp_order.py"
 
 ACTIVE_STATUSES = {"queued", "running"}
 # Lịch sử tách theo từng tài khoản và từng skill, không đẩy mất của nhau
@@ -45,6 +48,9 @@ HISTORY_SHOWN = 50
 MAX_JOBS_KEPT = 200
 MAX_PROGRESS = 40
 CANCEL_WORDS = {"huy", "hủy", "dung", "dừng", "stop", "cancel"}
+# Đặt cuối phần quy tắc của mọi skill khi LIVE_LOCKED: được đọc và tạo file, không thao tác trên hệ thống thật
+LOCK_RULE = """- ĐANG KHÓA THAO TÁC THẬT, ưu tiên hơn mọi bước trong skill và mọi xác nhận của người dùng: chỉ được tra cứu (đọc) và tạo file trong dữ liệu chung. Tuyệt đối không mở form thêm/sửa, không điền, không bấm Lưu/Lưu nháp/Gửi/Duyệt/Xóa trên AMIS (CRM, Quy trình, Chấm công...), Viettel Post, Google Sheets, Zalo, Facebook hay hệ thống khác, kể cả để thử, kể cả bằng script tự viết. Tới bước đó thì trình đủ nội dung để người dùng tự nhập, nói rõ app chưa thực hiện, không báo là đã làm.
+"""
 EXPORT_SIGNALS = {"__EXPORT__": False, "__EXPORT_PDF__": True}  # Codex báo: chỉ duyệt/xuất bảng hiện tại
 EXPORT_RULE = """
 Xuất file: app LASAAI thay bạn làm bước tạo file của skill (cấp số, đổ mẫu Excel, xuất PDF, lưu, kiểm tra). Bạn không tự ghi file, không chạy script xuất.
@@ -492,8 +498,8 @@ def _is_quote(job):
 
 
 def _codex_only(job):
-    """Báo giá: Codex làm toàn bộ như trên ChatGPT, app chỉ xuất file."""
-    return _is_quote(job)
+    """Codex làm toàn bộ như trên ChatGPT, nhận nguyên văn lời sale; app không tra trước."""
+    return _is_quote(job) or job.get("skill_id") in (ORDER, VTP_ORDER)
 
 
 def _skill_rules(skill_id, paths):
@@ -512,7 +518,12 @@ def _codex_quote_rules(skill_id, paths):
     round_rule = ("trên 100.000 đ tròn nghìn, từ 10.000 đến 100.000 đ tròn trăm, dưới 10.000 đ tròn chục); thành tiền, VAT và tổng tính từ giá đã làm tròn đó.")
     round_rule = ("Báo nhanh trong chat dùng giá đã gồm VAT, giữ đúng giá CRM, không làm tròn theo mẫu. Chỉ khi lập file mới dùng giá trước VAT làm tròn theo mẫu (" + round_rule
                   + " Nếu tổng trong file khác số đã báo trong chat thì nêu chênh lệch trong message." if skill_id == RETAIL
-                  else "Đơn giá trong bảng sơ bộ là giá đã làm tròn theo mẫu, đúng số sẽ in ra file (" + round_rule)
+                  else "Làm tròn giá (thay cho câu \"dùng cách làm tròn của mẫu ngay trong bản sơ bộ\" trong tài liệu skill): báo giá trong chat LUÔN dùng đúng giá gốc trước VAT của nguồn, "
+                       "không làm tròn nghìn/trăm/chục, kể cả khi dự kiến lập file; chỉ bỏ phần lẻ dưới 1 đồng; thành tiền, VAT và tổng tính từ giá gốc đó. "
+                       "Khi xuất file, mặc định app làm tròn đơn giá trước VAT theo mẫu (" + round_rule
+                       + " Nếu làm tròn đổi số tiền thì nêu trong message một câu: đơn giá gốc → đơn giá trong file, tổng trong file và phần chênh so với tổng đã báo. "
+                       "Người dùng yêu cầu giữ nguyên giá/không làm tròn (ở bất kỳ lượt nào, chưa đổi ý) thì thêm \"keep_exact_price\": true ở cấp ngoài cùng của quote_payload_json: file in đúng giá gốc, "
+                       "không nói là mẫu bắt buộc làm tròn. Không ai yêu cầu thì không thêm trường này.")
     return f"""
 - Tệp/thư mục thật trong dữ liệu chung: mẫu báo giá `{paths['template_file']}`, hướng dẫn điền mẫu `{paths['guide_file']}`, bảng giá thương mại `{paths['commercial_dir']}`, quy định giá bán lẻ `{paths['retail_rule_file']}`, tổng hợp báo giá NCC `{paths['ncc_dir']}`, báo giá gốc NCC `{paths['ncc_raw_dir']}`, ảnh LASA `{paths['images_dir']}`, ảnh Safety Jogger `{paths['jogger_images_dir']}`, danh bạ Kinh doanh `{paths['contacts_file']}`, thư mục báo giá tháng `{paths['quotes_month_dir']}`.
 {EXPORT_RULE}
@@ -522,6 +533,25 @@ def _codex_quote_rules(skill_id, paths):
 
 
 def _message_rule(skill_id: str) -> str:
+    if LIVE_LOCKED and skill_id in (ORDER, VTP_ORDER):
+        return ('"message" là nguyên văn câu trả lời của bạn theo skill (Markdown), viết gọn như ChatGPT: dòng tiêu đề in đậm (khách, mã KH), bảng hàng '
+                '(mã, tên và size, SL, tồn kho xuất, đơn giá gồm VAT, thành tiền), dòng tổng, rồi mỗi ý một dòng ngắn cho các ô cần nhập trên đơn'
+                + (', phần vận đơn và dòng ghi bảng hàng lẻ' if skill_id == VTP_ORDER else '') +
+                '; điểm cần sale quyết định nêu ngay dưới bảng. Gọi sale là "anh/chị". Câu cuối nói rõ đây là bản soạn, đơn chưa được tạo, sale tự nhập trên AMIS. '
+                'Không hỏi xác nhận lưu. quote_number để null, lines để [], totals để null.')
+    if skill_id == ORDER:
+        return ('"message" là nguyên văn câu trả lời của bạn theo skill (Markdown), viết gọn như ChatGPT. Trước khi lưu: dòng tiêu đề in đậm '
+                '(khách, mã KH), bảng hàng (mã, tên và size, SL, tồn kho xuất, đơn giá gồm VAT, thành tiền), dòng tổng, rồi mỗi ý một dòng ngắn: '
+                'Xuất kho và Đơn vị, hạn giao, phương thức giao, người nhận, SĐT, địa chỉ; điểm cần sale quyết định (thiếu tồn, giá lệch, nghi trùng đơn) '
+                'nêu ngay dưới bảng; câu cuối hỏi xác nhận lưu. Gọi sale là "anh/chị". Sau khi lưu: số đơn, trạng thái thực tế trên CRM, tổng, tên phiếu PDF, rồi câu hỏi gửi phiếu theo mục 5. '
+                'Không viết preview_id, đường dẫn hay tên lệnh vào message. quote_number để null, lines để [], totals để null.')
+    if skill_id == VTP_ORDER:
+        return ('"message" là nguyên văn câu trả lời của bạn theo skill (Markdown), viết gọn như ChatGPT. Trước khi lưu: dòng tiêu đề in đậm '
+                '(khách, mã KH), bảng hàng (mã, tên và size, SL, tồn kho xuất, đơn giá gồm VAT, thành tiền), dòng tổng, rồi mỗi ý một dòng ngắn: '
+                'Xuất kho và Đơn vị, hạn giao, người nhận, SĐT, địa chỉ; vận đơn (gói, trọng lượng, dịch vụ, bên trả cước, thu hộ nếu có, cước nếu đã có); '
+                'điểm cần sale quyết định nêu ngay dưới bảng; câu cuối hỏi xác nhận lên đơn và tạo vận đơn. Gọi sale là "anh/chị". '
+                'Sau khi lưu: số đơn bán, mã vận đơn, cước, bên trả cước, tab và dòng trong bảng hàng lẻ; dừng giữa chừng thì ghi bước cuối đã xác minh và phần còn lại. '
+                'Không viết preview_id, đường dẫn hay tên lệnh vào message. quote_number để null, lines để [], totals để null.')
     if skill_id == INVENTORY:
         return '"message" là toàn bộ kết quả theo mục 4 của skill.'
     if skill_id == DEBT:
@@ -619,6 +649,12 @@ def _first_prompt(job: dict) -> str:
     )
     if skill_id == DEBT:
         crm_tool_hint = _debt_rules(crm_profile_dir if crm_connected else "")
+    if LIVE_LOCKED and skill_id in (ORDER, VTP_ORDER):
+        crm_tool_hint += _locked_order_rules()
+    elif skill_id == ORDER:
+        crm_tool_hint += _order_rules(crm_profile_dir)
+    elif skill_id == VTP_ORDER:
+        crm_tool_hint += _vtp_rules(crm_profile_dir)
     if skill_id == INVENTORY:
         crm_tool_hint = _inventory_rules(crm_profile_dir)
         crm_block += _pi_data_block(job.get("pi_lookup")) + _calc_block(job)
@@ -654,7 +690,7 @@ Quy tắc khi chạy trong app:
 - "files" là đường dẫn đầy đủ của các file Excel/Word/PDF đã lưu. {_message_rule(skill_id)}
 {suggest_rule}- Số tiền là số VND, không định dạng. Thiếu thì để null.
 - Người dùng gõ HỦY hoặc DỪNG thì dừng ngay, trả status "cancelled" và nói đã làm tới đâu.
-{sale_block}"""
+{LOCK_RULE if LIVE_LOCKED else ""}{sale_block}"""
 
 
 def _reply_prompt(
@@ -667,7 +703,7 @@ def _reply_prompt(
     return f"""Người dùng trả lời:
 {text}
 {att_block}{crm_block}
-Tiếp tục đúng kỹ năng đã chọn, trả JSON theo schema hiện tại."""
+{LOCK_RULE if LIVE_LOCKED else ""}Tiếp tục đúng kỹ năng đã chọn, trả JSON theo schema hiện tại."""
 
 
 # ── Chạy Codex ──────────────────────────────────────────────────────────────
@@ -745,6 +781,8 @@ def _run_codex_blocking(job: dict, prompt: str) -> dict:
     proc = subprocess.Popen(
         cmd,
         cwd=str(BHLD_WORKDIR),
+        # Mốc lượt chat: crm_sale_order.py chỉ lưu đơn mà sale đã xem ở lượt trước
+        env={**os.environ, "LASAAI_TURN_AT": str(job.get("started_at") or "")},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -847,6 +885,55 @@ def _locked_batch_lookup(owner_id: int, profile_dir: str, c_qs: list[str], p_qs:
 
 INVENTORY = "lasa-kiem-tra-ton-kho-va-hang-nk"
 DEBT = "lasa-doi-chieu-cong-no"
+ORDER = "lasa-len-don-ban-tieu-chuan"
+VTP_ORDER = "lasa-len-don-ban-vtp"
+ORDER_STATE_DIR = BHLD_WORKDIR / "don_ban_dien_thu"
+
+
+def _locked_order_rules() -> str:
+    """Khi khóa: Codex chỉ tra cứu và soạn đơn, sale tự nhập trên AMIS."""
+    return """
+- Lên đơn đang ở chế độ soạn thử: chỉ dùng crm_lookup.py ở trên để tra mã khách, mã hàng từng size, giá và tồn kho xuất. Từ đó soạn đủ các ô theo skill để sale tự nhập. Dữ liệu nào chưa đọc được thì ghi chưa kiểm tra, không đoán. Không chạy crm_sale_order.py hay crm_vtp_order.py.
+- Gợi ý chat tiếp: suggested_reply là câu trả lời mẫu cho điều đang hỏi, chỗ phải điền để trong <...>; không còn gì để hỏi thì để null. Không gợi ý "Lưu đơn"."""
+
+
+def _order_rules(crm_profile_dir: str) -> str:
+    """Chỉ đường cho môi trường app; nghiệp vụ theo nguyên văn SKILL.md."""
+    if not crm_profile_dir:
+        return ""
+    py = f'"{sys.executable}" "{CRM_ORDER_SCRIPT}"'
+    prof = f'--profile "{crm_profile_dir}"'
+    out = drive_path("E:\\DU LIEU ĐAT HANG\\08. PHIẾU XUẤT HÀNG & ĐNTT")
+    return f"""
+- **Công cụ lên đơn (thao tác đúng form Mẫu tiêu chuẩn trên AMIS bằng phiên của nhân sự, chạy ngầm). Dùng công cụ này cho mục 2, 3, 4 của skill, không tự viết script mở form đơn hàng, không đọc mã nguồn. Mỗi lệnh có thể chạy 30-90 giây, chờ chạy xong, không chạy song song:**
+  + Điền thử, KHÔNG tạo đơn: `{py} preview {prof} --state-dir "{ORDER_STATE_DIR}" --order - <<'JSON'` rồi JSON `{{"customer_code": "KH...", "warehouse": "HCM|HN|KA", "items": [{{"code": "<mã CRM đúng size>", "quantity": 5}}]}}`. Chỉ thêm khi sale có nói: `price_after_tax` ở từng dòng (giá đã chốt, gồm VAT), `deadline` (DD/MM/YYYY), `delivery_method` ("Kho chủ động SẮP XẾP GIAO HÀNG", "Khách TỰ SẮP XẾP lấy hàng", "Giao qua CHÀNH XE", "Giao qua dịch vụ THỨ 3 (GHN-VTP-AHA...)"), `receiver`, `phone`, `address`, `note_sale`, `note_accounting`. Sale không nói thì bỏ trống: AMIS tự điền theo hồ sơ khách, giá theo chính sách CRM; hạn giao và phương thức giao công cụ tính đúng quy tắc của skill. Kết quả là những gì đang hiện trên form (`form`), điểm cần chú ý (`need_attention`) và `preview_id`.
+  + Lưu đơn: `{py} save {prof} --state-dir "{ORDER_STATE_DIR}" --preview-id <preview_id> --out-dir "{out}" --short-name "<TÊN KHÁCH NGẮN>"`. Công cụ điền lại, so với bản sale đã xem, bấm Lưu, mở lại đơn đối chiếu, xuất phiếu PGH KO CÓ ĐƠN GIÁ và đặt tên theo quy cách thư mục. `short-name` là tên gọi ngắn của khách như ví dụ VĨNH MỘC.
+  + Đơn gần đây của khách (đối chiếu trùng, kết quả lưu chưa rõ): `{py} orders {prof} --query "<mã khách hoặc số đơn>"`
+  + Xuất lại phiếu, hoặc bản có giá (thêm `--with-price`): `{py} pdf {prof} --order-id <id đơn> --out-dir "{out}" --short-name "<TÊN KHÁCH NGẮN>"`
+- Trình tự bắt buộc: (1) đủ khách, kho, hàng thì tra mã khách và mã từng size bằng crm_lookup.py rồi chạy preview, trình bảng kiểm tra và hỏi xác nhận; thiếu hoặc có nhiều bản ghi phù hợp thì hỏi (status "need_info"), không tự chọn. (2) Chỉ chạy save khi sale xác nhận lưu ở lượt chat sau, với preview_id của đúng bảng vừa trình. Sale sửa bất kỳ điểm nào thì preview lại và trình lại. Yêu cầu ban đầu có chữ "lên đơn" hay "lưu luôn" chưa phải là xác nhận bảng.
+- Lệnh save trả `saved: "unclear"` hoặc bị ngắt giữa chừng: chạy orders để đối chiếu, báo đúng tình trạng, không lưu lại khi sale chưa quyết định. `saved: true` là đơn đã có trên CRM, tuyệt đối không tạo lại dù bước PDF lỗi (chạy lệnh pdf). `differences` khác rỗng thì báo sale.
+- "files" là `file` mà lệnh save/pdf trả về. `pdf_check` không ghi "khớp đơn" thì mở PDF kiểm tra.
+- App chưa có kết nối Zalo: khi sale yêu cầu gửi, chuẩn bị đúng phiếu, ghi rõ nhóm nhận và lời nhắn theo mục 5 để sale tự gửi, không báo là đã gửi.
+- Mục 6 (đặt bổ sung trên AMIS Quy trình), chỉ khi sale yêu cầu: chạy ngầm bằng `{sys.executable}` + Playwright `p.chromium.launch_persistent_context("{crm_profile_dir}", headless=True)`. Trình nội dung và chờ sale xác nhận ở lượt sau rồi mới bấm Lưu nháp hoặc Gửi.
+- Gợi ý chat tiếp: suggested_reply là một câu ngắn theo lời của sale cho bước kế tiếp, app hiện mờ để sale bấm Tab. Vừa trình bảng: "Lưu đơn". Đang hỏi: câu trả lời mẫu, chỗ phải điền để trong <...>. Đã lưu: ví dụ "Xuất thêm bản có giá". Không tự điền số liệu sale chưa cung cấp."""
+
+
+def _vtp_rules(crm_profile_dir: str) -> str:
+    """Chỉ đường cho môi trường app; nghiệp vụ theo nguyên văn SKILL.md."""
+    if not crm_profile_dir:
+        return ""
+    py = f'"{sys.executable}" "{CRM_VTP_SCRIPT}"'
+    prof = f'--profile "{crm_profile_dir}"'
+    state = f'--state-dir "{ORDER_STATE_DIR}"'
+    return f"""
+- **Công cụ lên đơn VTP (thao tác đúng MẪU ĐƠN HÀNG VTP, trang Giao hàng trên AMIS và bảng hàng lẻ, chạy ngầm). Dùng công cụ này cho mục 1 đến 4 của skill, không tự viết script, không đọc mã nguồn. Mỗi lệnh có thể chạy 1-4 phút, chờ chạy xong, không chạy song song, không ngắt giữa chừng:**
+  + Đơn mới, điền thử, KHÔNG tạo gì: `{py} preview {prof} {state} --order - <<'JSON'` rồi JSON `{{"customer_code": "KH...", "warehouse": "HCM|HN", "items": [{{"code": "<mã CRM đúng size>", "quantity": 2}}], "payer": "sender|receiver"}}`. `payer` là bên trả cước (sender = đầu gửi, receiver = đầu nhận), chỉ điền khi sale đã nói. Chỉ thêm khi sale có nói: `price_after_tax` ở từng dòng (giá đã chốt, gồm VAT), `deadline` (DD/MM/YYYY), `receiver`, `phone`, `note_sale`, `note_accounting`, `cod` (tiền thu hộ). Địa chỉ: `address` (đầy đủ) kèm `province` (tên tỉnh như trên CRM, vd "Hồ Chí Minh"), `ward` (vd "Phường Tây Thạnh"), `street` (số nhà, đường) theo địa chỉ sale đưa hoặc địa chỉ CRM đã điền; không tự đoán phường/xã. Đơn có hàng không phải giày: hỏi sale rồi điền `package` ("DƯỚI 10 KG" hoặc "TRÊN 10 KG") và `weight_g`. Kết quả gồm `form`, `shipment` (gói, trọng lượng, dịch vụ), `need_attention`, `sheet.sale_names` và `preview_id` khi đủ điều kiện lưu.
+  + Đơn VTP đã lưu sẵn, làm tiếp phần còn thiếu: tìm id bằng `{py} orders {prof} --query "<số đơn hoặc mã khách>"`, rồi `{py} attach {prof} {state} --order-id <id> --payer <sender|receiver>` (thêm `--package`, `--weight-g`, `--cod` khi cần). Trả cước Viettel Post và `preview_id`.
+  + Làm thật, một lệnh cho cả 4 bước (lưu đơn, tạo vận đơn, chép mã vào MÃ ĐƠN HÀNG, ghi bảng hàng lẻ): `{py} save {prof} {state} --preview-id <preview_id> --item-text "<tên hàng kèm size/số lượng, vd Giày CADOR S3 MID size 42/1 + 43/2>" --sale-name "<tên nhân viên đang thao tác, đúng cách ghi trong sale_names>"`.
+- Trình tự bắt buộc: (1) đủ khách, kho, hàng thì tra mã khách và mã từng size bằng crm_lookup.py rồi preview, trình bảng kiểm tra và hỏi xác nhận; thiếu, có nhiều bản ghi phù hợp hoặc `need_attention` cần sale trả lời thì hỏi (status "need_info"), không tự chọn. Hỏi gộp bên trả cước trong cùng lượt. (2) Chỉ chạy save khi sale xác nhận ở lượt chat sau, với preview_id của đúng bảng vừa trình. Sale sửa bất kỳ điểm nào thì preview lại và trình lại. Yêu cầu ban đầu có chữ "lên đơn" hay "lưu luôn" chưa phải là xác nhận bảng. Vận đơn là lệnh thật gửi Viettel Post.
+- Lệnh save dừng giữa chừng (`steps`): báo đúng bước đã xong và nguyên nhân. Sửa được nguyên nhân thì chạy lại đúng lệnh save đó, công cụ tự làm tiếp, không tạo lại đơn hay vận đơn. `saved` hoặc `shipment` là "unclear": không chạy lại, báo sale kiểm tra trên CRM/Viettel Post. Chỉ thêm `--retry-shipment` khi sale xác nhận ở lượt sau rằng lần trước chưa tạo vận đơn.
+- `sheet.differences` khác rỗng thì báo sale, không tự sửa dòng người khác đã ghi. Không tự mở hay sửa bảng Google bằng cách khác. "files" để [].
+- Gợi ý chat tiếp: suggested_reply là một câu ngắn theo lời của sale cho bước kế tiếp, app hiện mờ để sale bấm Tab. Vừa trình bảng: "Lên đơn và tạo vận đơn". Đang hỏi: câu trả lời mẫu, chỗ phải điền để trong <...>. Không tự điền số liệu sale chưa cung cấp."""
 
 
 def _debt_rules(crm_profile_dir: str) -> str:
@@ -1092,7 +1179,7 @@ async def _run_job(
 
             locked = job.get("skill_id") == DEBT or codex_only
             result = await asyncio.to_thread(_run_codex_profile_locked if locked else _run_codex_blocking, job, prompt)
-            if codex_only:
+            if _is_quote(job):
                 await _codex_quote_result(job, result)
                 return
             job["result"] = result
@@ -1132,6 +1219,8 @@ def _export_payload(raw, skill_id: Optional[str] = None) -> dict:
     except (TypeError, KeyError, AttributeError, ArithmeticError) as exc:
         raise ValueError(f"quote_payload_json sai cấu trúc: {exc}") from exc
     payload.pop("approved", None)
+    if skill_id == RETAIL:
+        payload.pop("keep_exact_price", None)  # khách lẻ giữ cách làm tròn riêng
     payload["is_draft"] = payload.get("is_draft") is not False
     return payload
 

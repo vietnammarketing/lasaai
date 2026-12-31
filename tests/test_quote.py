@@ -68,6 +68,30 @@ class QuoteTests(unittest.TestCase):
         data["items"][0].update(approved_sell_price_ex_vat=337000, crm_retail_price_inc_vat=None)
         self.assertEqual(service._export_payload(json.dumps(data), service.COMMERCIAL)["price_type"], "commercial")
 
+    def test_exact_price(self):
+        """Mặc định file làm tròn theo mẫu; sale yêu cầu giữ giá thì in đúng giá gốc."""
+        data = dict(sample(), price_type="commercial")
+        data["items"][0].update(quantity=4, approved_sell_price_ex_vat=710800, crm_retail_price_inc_vat=None)
+        self.assertEqual(validate(data), 3071520)
+        self.assertEqual(validate(dict(data, keep_exact_price=True)), 3070656)
+        self.assertEqual(validate(dict(data, keep_exact_price="false")), 3071520)
+        raw = json.dumps(dict(data, keep_exact_price=True))
+        for skill in (service.COMMERCIAL, "lasa-bao-gia-khach-truc-tiep"):
+            self.assertTrue(service._export_payload(raw, skill)["keep_exact_price"])
+            rules = service._codex_quote_rules(skill, config.resolve_lasa_paths())
+            self.assertIn("keep_exact_price", rules)
+            self.assertIn("LUÔN dùng đúng giá gốc", rules)
+        rules = service._codex_quote_rules(service.RETAIL, config.resolve_lasa_paths())
+        self.assertNotIn("keep_exact_price", rules)
+        template = next(p for p in (config.ROOT_DIR/"DATA_AI").glob("00*/02*/03*CHUNG.xlsx") if not p.name.startswith("~$"))
+        with patch.object(renderer, "resolve_lasa_paths", return_value=dict(template_file=template, quotes_month_dir=self.folder)):
+            for exact, formula in ((False, "=IF(O16>100000"), (True, "=ROUND(O16,0)")):
+                # render_quote tự so tổng in trên PDF với tổng tính được
+                result = renderer.render_quote(dict(data, approved=True, export_pdf=True, keep_exact_price=exact))
+                self.assertTrue(result["ok"], result)
+                self.assertTrue(result["pdf_path"])
+                self.assertTrue(renderer.load_workbook(result["xlsx_path"]).active["H16"].value.startswith(formula))
+
     def test_codex_export(self):
         """Báo giá trực tiếp: Codex làm hết, message giữ nguyên, app chỉ xuất khi Codex báo."""
         def run(text, *answers, old=None):

@@ -37,6 +37,9 @@ function toSession(srv: BhldHistorySession, local?: ChatSession): ChatSession {
 }
 
 /** Phiên cũ chưa ghi skill đều là báo giá khách trực tiếp (skill mặc định của máy chủ). */
+/** Skill Codex làm toàn bộ: hiện nguyên văn câu trả lời và câu gợi ý của Codex. */
+export const isCodexFirst = (skillId: string) =>
+  skillId.startsWith('lasa-bao-gia-') || skillId === 'lasa-len-don-ban-tieu-chuan';
 export const DEFAULT_SKILL_ID = 'lasa-bao-gia-khach-truc-tiep';
 
 /** Giữ các phiên mới nhất của TỪNG skill, để skill dùng nhiều không đẩy mất phiên của skill khác. */

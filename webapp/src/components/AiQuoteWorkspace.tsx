@@ -23,7 +23,7 @@ import { EMPTY_HANDOVER } from './Bhld';
 import { Composer } from './Composer';
 import { MessageList } from './MessageList';
 
-import { DEFAULT_SKILL_ID, keepPerSkill, mergeHistory } from '../services/chatHistory';
+import { DEFAULT_SKILL_ID, isCodexFirst, keepPerSkill, mergeHistory } from '../services/chatHistory';
 
 const STORAGE_KEY = 'lasaai_webapp_sessions_v1';
 
@@ -52,11 +52,14 @@ const PROMPT_TEMPLATES: Record<string, string> = {
   'lasa-bao-gia-khach-truc-tiep': quoteTemplate('tên công ty hoặc MST'),
   'lasa-bao-gia-khach-thuong-mai': quoteTemplate('tên công ty hoặc MST'),
   'lasa-bao-gia-khach-le': quoteTemplate('tên khách'),
+  'lasa-len-don-ban-tieu-chuan': ['Khách hàng: <tên hoặc mã khách>', 'Kho xuất: <HCM / HN / KA>', 'Hàng hóa:',
+    '- <mã hoặc tên hàng, màu>, size <cỡ>, <số lượng + ĐVT>'].join('\n'),
 };
 const PROMPT_HINTS: Record<string, string> = {
   'lasa-bao-gia-khach-truc-tiep': 'nơi giao, ngày cần hàng, giá riêng đã chốt',
   'lasa-bao-gia-khach-thuong-mai': 'nơi giao, ngày cần hàng, giá thương mại đã duyệt',
   'lasa-bao-gia-khach-le': 'nơi giao, phí giao đã chốt',
+  'lasa-len-don-ban-tieu-chuan': 'đơn giá đã chốt, hạn giao, cách giao, người nhận, SĐT, địa chỉ',
 };
 const FALLBACK_SKILLS: BusinessSkillInfo[] = [
   {
@@ -527,8 +530,8 @@ export const AiQuoteWorkspace: React.FC<AiQuoteWorkspaceProps> = ({
       const m = activeMessages[i];
       if (m.role !== 'bot' || !m.bhld?.result) continue;
       const res = m.bhld.result;
-      // Báo giá: Codex tự gợi ý câu tiếp theo, kể cả khi đang hỏi hoặc đã xuất file
-      if (selectedSkillId.startsWith('lasa-bao-gia-')) return res.suggested_reply?.trim() || '';
+      // Codex tự gợi ý câu tiếp theo, kể cả khi đang hỏi hoặc đã xuất file
+      if (isCodexFirst(selectedSkillId)) return res.suggested_reply?.trim() || '';
       if (res.status !== 'done' || res.pending?.length || res.questions?.length || res.files?.length) return '';
       return res.suggested_reply?.trim() || '';
 

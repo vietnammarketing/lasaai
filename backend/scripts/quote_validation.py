@@ -40,7 +40,8 @@ def validate(payload):
             if cost <= 0:
                 raise ValueError("Thiếu giá mua trước VAT")
             price = cost * retail_factor(cost) / 100
-        rounded = price.quantize(Decimal("1E3" if price > 100000 else "1E2" if price >= 10000 else "1E1"), rounding=ROUND_HALF_UP)
+        # keep_exact_price: sale yêu cầu giữ nguyên giá, chỉ bỏ phần lẻ dưới 1 đồng
+        rounded = price.quantize(Decimal(1) if payload.get("keep_exact_price") is True else Decimal("1E3" if price > 100000 else "1E2" if price >= 10000 else "1E1"), rounding=ROUND_HALF_UP)
         if rounded <= 0:
             raise ValueError("Chưa xác nhận giá bán")
         amount = rounded * qty

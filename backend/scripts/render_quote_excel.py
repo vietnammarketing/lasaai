@@ -525,7 +525,7 @@ def _write_quote(payload, template_path, quote_date, out_dir, qnum):
         ws[f"B{r}"] = _description(ws[f"B{r}"], (it.get("description") or it.get("name") or "").strip())
         ws[f"F{r}"] = qty
         ws[f"G{r}"] = it["unit"].strip()
-        ws[f"H{r}"] = f"=IF(O{r}>100000,ROUND(O{r},-3),IF(O{r}>=10000,ROUND(O{r},-2),ROUND(O{r},-1)))"
+        ws[f"H{r}"] = f"=ROUND(O{r},0)" if payload.get("keep_exact_price") is True else f"=IF(O{r}>100000,ROUND(O{r},-3),IF(O{r}>=10000,ROUND(O{r},-2),ROUND(O{r},-1)))"
         ws[f"I{r}"] = f"=H{r}*F{r}"
         ws[f"J{r}"] = (it.get("delivery_note") or "").strip() or None
 
